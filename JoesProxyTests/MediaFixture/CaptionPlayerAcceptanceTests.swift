@@ -16,17 +16,26 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Fixtures/HLS/multilingual-text-vod-v1")
     }
 
+    private func assetCycleSeconds() throws -> TimeInterval {
+        let descriptor = try JSONDecoder().decode(HLSFixtureProfileDescriptor.self,
+            from: Data(contentsOf: directory.appendingPathComponent("profile.json")))
+        let specification = try XCTUnwrap(descriptor.textFixture)
+        XCTAssertGreaterThan(specification.durationMilliseconds, 0)
+        return Double(specification.durationMilliseconds) / 1000
+    }
+
     func testDiscoversUnambiguousLanguageAndRoleMetadata() async throws {
         try requireHostOptIn()
         var configuration = HLSPlaybackConfiguration.conformant
         configuration.presentationMode = .vodStatic
         try await withPlayer(configuration: configuration) { _, _, group, _, _ in
-            XCTAssertEqual(self.authoredOptions(in: group).count, 7)
+            let authored = self.authoredOptions(in: group)
+            XCTAssertEqual(authored.count, 7)
             for (language, role) in [("en", "subtitles"), ("es", "subtitles"), ("fr", "subtitles"),
                                      ("en", "sdh"), ("en", "forced"), ("ar", "subtitles"), ("ja", "subtitles")] {
                 _ = try self.option(in: group, language: language, role: role)
             }
-            self.attach("Seven unambiguous authored language/role options discovered; \(group.options.count - self.authoredOptions(in: group).count) machine-generated options excluded. No playback/decoding claim.",
+            self.attach("Seven unambiguous authored language/role options discovered; \(group.options.count - authored.count) machine-generated options excluded. No playback/decoding claim.",
                         name: "caption-discovery-receipt")
         }
     }
@@ -85,13 +94,14 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
             player.pause()
             XCTAssertTrue(cues.snapshot().isEmpty, "Explicit Off emitted text: \(cues.snapshot())")
             self.attach(receipts.joined(separator: "\n") + "\nOff: no nonempty decoded cue through 3 seconds.\nDecoder evidence is not a visual/VoiceOver or automatic-selection claim.", name: "caption-vod-player-receipt")
-            // Generated translations are player-provided choices, not authored fixture tracks.
+            // Keep switching/Off receipts even if the separate authored-inventory check fails.
             XCTAssertEqual(self.authoredOptions(in: group).count, 7)
         }
     }
 
     func testLiveDVRSeekAcrossLoopAndCompletion() async throws {
         try requireHostOptIn()
+        let cycle = try assetCycleSeconds()
         var configuration = HLSPlaybackConfiguration.conformant
         configuration.presentationMode = .liveLoop
         configuration.timeShiftMode = .warmDVR
@@ -121,7 +131,7 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
             player.pause()
             let first = cues.snapshot()
             let end = CMTimeRangeGetEnd(range).seconds
-            let boundary = (floor(start / 24) + 1) * 24
+            let boundary = (floor(start / cycle) + 1) * cycle
             XCTAssertLessThan(boundary + 3, end, "Warm DVR must contain a loop boundary for this probe")
             await self.seek(player, to: boundary - 1)
             cues.reset()
@@ -129,9 +139,9 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
             try await waitFor("caption after loop discontinuity", timeout: 15) {
                 cues.contains("Prueba de subtítulos en español.", from: boundary, through: boundary + 3)
             }
-            // Keep playing through another complete 24-second asset cycle, without a seek.
-            try await waitFor("caption after second loop discontinuity", timeout: 30) {
-                cues.contains("Prueba de subtítulos en español.", from: boundary + 24, through: boundary + 27)
+            // Allow one complete asset cycle plus the usual 15-second delivery allowance.
+            try await waitFor("caption after second loop discontinuity", timeout: cycle + 15) {
+                cues.contains("Prueba de subtítulos en español.", from: boundary + cycle, through: boundary + cycle + 3)
             }
             player.pause()
             try server.completeLive()
@@ -144,6 +154,7 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
 
     func testDecodedVideoSeekingAndLiveLoopContinuity() async throws {
         try requireHostOptIn()
+        let cycle = try assetCycleSeconds()
         var configuration = HLSPlaybackConfiguration.conformant
         configuration.presentationMode = .liveLoop
         configuration.timeShiftMode = .warmDVR
@@ -156,12 +167,12 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
             let range = try XCTUnwrap(item.seekableTimeRanges.first?.timeRangeValue)
             let start = range.start.seconds
             let end = CMTimeRangeGetEnd(range).seconds
-            let boundary = (floor(start / 24) + 1) * 24
+            let boundary = (floor(start / cycle) + 1) * cycle
             XCTAssertLessThan(boundary + 3, end)
             var receipts: [String] = []
             for target in [start + 2, boundary + 2, start + 4, boundary - 1] {
                 player.pause()
-                await self.seek(player, to: target)
+                let landed = await self.seek(player, to: target)
                 var dimensions = ""
                 player.play()
                 let finish = target == boundary - 1 ? boundary + 2 : target + 0.2
@@ -173,7 +184,7 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
                     dimensions = "\(CVPixelBufferGetWidth(buffer))x\(CVPixelBufferGetHeight(buffer))"
                     return true
                 }
-                receipts.append("seek=\(target); decodedAt=\(player.currentTime().seconds); pixels=\(dimensions)")
+                receipts.append("requested=\(target); landed=\(landed); decodedAt=\(player.currentTime().seconds); pixels=\(dimensions)")
                 self.attach(receipts.joined(separator: "\n"), name: "video-seek-loop-progress")
             }
             player.pause()
@@ -269,17 +280,24 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
         XCTAssertFalse(server.isRunning)
     }
 
-    private func seek(_ player: AVPlayer, to seconds: Double) async {
+    @discardableResult
+    private func seek(_ player: AVPlayer, to seconds: Double) async -> Double {
         let finished = await player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
                                         toleranceBefore: .zero, toleranceAfter: .zero)
         XCTAssertTrue(finished, "Player seek was interrupted")
+        let landed = player.currentTime().seconds
+        XCTAssertEqual(landed, seconds, accuracy: 0.25,
+                       "Seek requested \(seconds), landed \(landed); a clamped seek is not target-position evidence")
+        return landed
     }
 
-    private func waitFor(_ description: String, timeout: TimeInterval, diagnostics: () -> String = { "" }, condition: () -> Bool) async throws {
+    private func waitFor(_ description: String, timeout: TimeInterval, diagnostics: (() -> String)? = nil, condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
         guard condition() else {
-            attach(diagnostics(), name: "player-timeout-diagnostics")
+            if let details = diagnostics?(), !details.isEmpty {
+                attach(details, name: "player-timeout-diagnostics")
+            }
             XCTFail("Timed out: \(description)")
             throw AcceptanceFailure.timeout(description)
         }
