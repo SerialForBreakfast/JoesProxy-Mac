@@ -39,6 +39,8 @@ final class HLSWebVTTFixtureTests: XCTestCase {
             now = anchor.addingTimeInterval(Double(tick))
             let video = try XCTUnwrap(server.slidingWindow(forPath: "video-720/stream.m3u8"))
             for track in try specification().tracks {
+                let response = server.response(forPath: track.playlistPath, method: "GET", rangeHeader: nil)
+                XCTAssertTrue(String(decoding: response.body, as: UTF8.self).contains("#EXT-X-VERSION:6\n"))
                 let text = try XCTUnwrap(server.slidingWindow(forPath: track.playlistPath))
                 XCTAssertEqual(text.mediaSequence, video.mediaSequence)
                 XCTAssertEqual(text.discontinuitySequence, video.discontinuitySequence)

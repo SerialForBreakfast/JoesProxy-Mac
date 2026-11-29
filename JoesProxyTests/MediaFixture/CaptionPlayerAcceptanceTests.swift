@@ -21,12 +21,12 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
         var configuration = HLSPlaybackConfiguration.conformant
         configuration.presentationMode = .vodStatic
         try await withPlayer(configuration: configuration) { _, _, group, _, _ in
-            XCTAssertEqual(group.options.count, 7)
+            XCTAssertEqual(self.authoredOptions(in: group).count, 7)
             for (language, role) in [("en", "subtitles"), ("es", "subtitles"), ("fr", "subtitles"),
                                      ("en", "sdh"), ("en", "forced"), ("ar", "subtitles"), ("ja", "subtitles")] {
                 _ = try self.option(in: group, language: language, role: role)
             }
-            self.attach("Seven unambiguous language/role options discovered. No playback/decoding claim.",
+            self.attach("Seven unambiguous authored language/role options discovered; \(group.options.count - self.authoredOptions(in: group).count) machine-generated options excluded. No playback/decoding claim.",
                         name: "caption-discovery-receipt")
         }
     }
@@ -62,7 +62,6 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
                 ("ar", "subtitles", "اختبار الترجمة العربية 123", 0),
                 ("ja", "subtitles", "日本語字幕のテスト。", 0)
             ]
-            XCTAssertEqual(group.options.count, 7)
             var receipts: [String] = []
             for (language, role, text, seekTime) in expected {
                 let name = "\(language)/\(role)"
@@ -86,6 +85,8 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
             player.pause()
             XCTAssertTrue(cues.snapshot().isEmpty, "Explicit Off emitted text: \(cues.snapshot())")
             self.attach(receipts.joined(separator: "\n") + "\nOff: no nonempty decoded cue through 3 seconds.\nDecoder evidence is not a visual/VoiceOver or automatic-selection claim.", name: "caption-vod-player-receipt")
+            // Generated translations are player-provided choices, not authored fixture tracks.
+            XCTAssertEqual(self.authoredOptions(in: group).count, 7)
         }
     }
 
@@ -98,14 +99,25 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
         try await withPlayer(configuration: configuration) { player, item, group, cues, server in
             let option = try self.option(in: group, language: "es", role: "subtitles")
             item.select(option, in: group)
+            // Selection is asynchronous. Decode the selected rendition before seeking so a
+            // late selection completion cannot silently move playback back to the live edge.
+            player.play()
+            try await waitFor("selected live Spanish rendition", timeout: 15) { cues.contains("[es · subtitles") }
+            player.pause()
+            self.attach("time=\(player.currentTime().seconds); cues=\(cues.snapshot())", name: "live-selection-ready")
             try await waitFor("live seekable range", timeout: 15) { !item.seekableTimeRanges.isEmpty }
             let range = try XCTUnwrap(item.seekableTimeRanges.first?.timeRangeValue)
             let start = range.start.seconds
             XCTAssertTrue(start.isFinite)
             await self.seek(player, to: start)
+            self.attach("requested=\(start); actual=\(player.currentTime().seconds)", name: "live-dvr-seek-completion")
             cues.reset()
             player.play()
-            try await waitFor("live Spanish cue", timeout: 15) { cues.contains("[es · subtitles") }
+            try await waitFor("live Spanish cue", timeout: 15, diagnostics: {
+                "seekStart=\(start); time=\(player.currentTime().seconds); status=\(item.status.rawValue); " +
+                "control=\(player.timeControlStatus.rawValue); ranges=\(item.seekableTimeRanges); cues=\(cues.snapshot()); " +
+                "error=\(String(describing: item.error)); log=\(item.errorLog()?.events.description ?? "none")"
+            }) { cues.contains("[es · subtitles", from: start, through: start + 6) }
             player.pause()
             let first = cues.snapshot()
             let end = CMTimeRangeGetEnd(range).seconds
@@ -114,13 +126,91 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
             await self.seek(player, to: boundary - 1)
             cues.reset()
             player.play()
-            try await waitFor("caption after loop discontinuity", timeout: 15) { cues.contains("Prueba de subtítulos en español.") }
+            try await waitFor("caption after loop discontinuity", timeout: 15) {
+                cues.contains("Prueba de subtítulos en español.", from: boundary, through: boundary + 3)
+            }
+            // Keep playing through another complete 24-second asset cycle, without a seek.
+            try await waitFor("caption after second loop discontinuity", timeout: 30) {
+                cues.contains("Prueba de subtítulos en español.", from: boundary + 24, through: boundary + 27)
+            }
             player.pause()
             try server.completeLive()
             let (data, _) = try await URLSession.shared.data(from: try XCTUnwrap(server.baseURL)
                 .appendingPathComponent("text/es/stream.m3u8"))
             XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("#EXT-X-ENDLIST"))
-            self.attach("Live seek range: \(start)...\(end)\nInitial cue: \(first)\nPost-loop cue: \(cues.snapshot())\nServer completed with ENDLIST. Player end-of-stream and visible rendering remain separate acceptance.", name: "caption-live-player-receipt")
+            self.attach("Live seek range: \(start)...\(end)\nInitial cue: \(first)\nPost-loop cues across two boundaries: \(cues.snapshot())\nServer completed with ENDLIST. Player end-of-stream and visible rendering remain separate acceptance.", name: "caption-live-player-receipt")
+        }
+    }
+
+    func testDecodedVideoSeekingAndLiveLoopContinuity() async throws {
+        try requireHostOptIn()
+        var configuration = HLSPlaybackConfiguration.conformant
+        configuration.presentationMode = .liveLoop
+        configuration.timeShiftMode = .warmDVR
+        configuration.windowSegmentCount = 12
+        try await withPlayer(configuration: configuration) { player, item, _, _, _ in
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+            item.add(output)
+            defer { item.remove(output) }
+            try await self.waitFor("video seekable range", timeout: 15) { !item.seekableTimeRanges.isEmpty }
+            let range = try XCTUnwrap(item.seekableTimeRanges.first?.timeRangeValue)
+            let start = range.start.seconds
+            let end = CMTimeRangeGetEnd(range).seconds
+            let boundary = (floor(start / 24) + 1) * 24
+            XCTAssertLessThan(boundary + 3, end)
+            var receipts: [String] = []
+            for target in [start + 2, boundary + 2, start + 4, boundary - 1] {
+                player.pause()
+                await self.seek(player, to: target)
+                var dimensions = ""
+                player.play()
+                let finish = target == boundary - 1 ? boundary + 2 : target + 0.2
+                try await self.waitFor("decoded video after seek \(target)", timeout: 15, diagnostics: {
+                    "time=\(player.currentTime().seconds); control=\(player.timeControlStatus.rawValue); error=\(String(describing: item.error))"
+                }) {
+                    guard player.currentTime().seconds >= finish,
+                          let buffer = output.copyPixelBuffer(forItemTime: player.currentTime(), itemTimeForDisplay: nil) else { return false }
+                    dimensions = "\(CVPixelBufferGetWidth(buffer))x\(CVPixelBufferGetHeight(buffer))"
+                    return true
+                }
+                receipts.append("seek=\(target); decodedAt=\(player.currentTime().seconds); pixels=\(dimensions)")
+                self.attach(receipts.joined(separator: "\n"), name: "video-seek-loop-progress")
+            }
+            player.pause()
+        }
+    }
+
+    func testDecodedVideoQualitySwitchingDuringLivePlayback() async throws {
+        try requireHostOptIn()
+        var configuration = HLSPlaybackConfiguration.conformant
+        configuration.presentationMode = .liveLoop
+        configuration.timeShiftMode = .warmDVR
+        configuration.windowSegmentCount = 12
+        try await withPlayer(configuration: configuration) { player, item, _, _, _ in
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+            item.add(output)
+            defer { item.remove(output) }
+            item.preferredForwardBufferDuration = 1
+            item.preferredMaximumResolution = CGSize(width: 640, height: 360)
+            player.play()
+            var lastWidth = 0
+            var receipts: [String] = []
+            for low in [true, false, true] {
+                item.preferredMaximumResolution = low ? CGSize(width: 640, height: 360) : .zero
+                let beganAt = player.currentTime().seconds
+                try await self.waitFor(low ? "decoded low rendition" : "decoded higher rendition", timeout: 25, diagnostics: {
+                    "lastWidth=\(lastWidth); beganAt=\(beganAt); time=\(player.currentTime().seconds); " +
+                    "control=\(player.timeControlStatus.rawValue); prior=\(receipts); error=\(String(describing: item.error))"
+                }) {
+                    guard player.currentTime().seconds > beganAt + 0.2,
+                          let buffer = output.copyPixelBuffer(forItemTime: player.currentTime(), itemTimeForDisplay: nil) else { return false }
+                    lastWidth = CVPixelBufferGetWidth(buffer)
+                    return low ? lastWidth == 640 : lastWidth > 640
+                }
+                receipts.append("cap=\(low ? "640x360" : "unrestricted"); time=\(player.currentTime().seconds); decodedWidth=\(lastWidth)")
+                self.attach(receipts.joined(separator: "\n"), name: "video-quality-switch-progress")
+            }
+            player.pause()
         }
     }
 
@@ -130,13 +220,20 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
     }
 
     private func option(in group: AVMediaSelectionGroup, language: String, role: String) throws -> AVMediaSelectionOption {
-        let matches = group.options.filter {
+        let matches = authoredOptions(in: group).filter {
             $0.extendedLanguageTag == language &&
             $0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) == (role == "forced") &&
             $0.hasMediaCharacteristic(.describesMusicAndSoundForAccessibility) == (role == "sdh")
         }
         XCTAssertEqual(matches.count, 1, "Expected an unambiguous \(language)/\(role) track; offered \(group.options.map(\.displayName))")
         return try XCTUnwrap(matches.first)
+    }
+
+    private func authoredOptions(in group: AVMediaSelectionGroup) -> [AVMediaSelectionOption] {
+        if #available(macOS 26.0, *) {
+            return group.options.filter { !$0.hasMediaCharacteristic(.machineGenerated) }
+        }
+        return group.options
     }
 
     private func withPlayer(
@@ -160,6 +257,9 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
             XCTAssertEqual(item.status, .readyToPlay, item.error?.localizedDescription ?? "No player error")
             let loadedGroup = try await asset.loadMediaSelectionGroup(for: .legible)
             let group = try XCTUnwrap(loadedGroup)
+            self.attach(group.options.map {
+                "name=\($0.displayName); language=\($0.extendedLanguageTag ?? "nil"); type=\($0.mediaType.rawValue); forced=\($0.hasMediaCharacteristic(.containsOnlyForcedSubtitles)); sdh=\($0.hasMediaCharacteristic(.describesMusicAndSoundForAccessibility))"
+            }.joined(separator: "\n"), name: "player-text-option-inventory")
             try await body(player, item, group, cues, server)
         } catch {
             await server.stop()
@@ -175,10 +275,11 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
         XCTAssertTrue(finished, "Player seek was interrupted")
     }
 
-    private func waitFor(_ description: String, timeout: TimeInterval, condition: () -> Bool) async throws {
+    private func waitFor(_ description: String, timeout: TimeInterval, diagnostics: () -> String = { "" }, condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
         guard condition() else {
+            attach(diagnostics(), name: "player-timeout-diagnostics")
             XCTFail("Timed out: \(description)")
             throw AcceptanceFailure.timeout(description)
         }
@@ -197,7 +298,11 @@ final class CaptionPlayerAcceptanceTests: XCTestCase {
 /// Delegate calls and test reads synchronize through one lock; storage never exceeds 64 cues.
 private final class CaptionCueCollector: NSObject, AVPlayerItemLegibleOutputPushDelegate {
     private let lock = NSLock()
-    private var values: [String] = []
+    private struct Cue {
+        let time: Double
+        let text: String
+    }
+    private var values: [Cue] = []
 
     func legibleOutput(_ output: AVPlayerItemLegibleOutput, didOutputAttributedStrings strings: [NSAttributedString],
                        nativeSampleBuffers: [Any], forItemTime itemTime: CMTime) {
@@ -205,11 +310,15 @@ private final class CaptionCueCollector: NSObject, AVPlayerItemLegibleOutputPush
         guard !text.isEmpty else { return }
         lock.lock()
         if values.count == 64 { values.removeFirst() }
-        values.append("\(itemTime.seconds): \(text.prefix(1024))")
+        values.append(Cue(time: itemTime.seconds, text: String(text.prefix(1024))))
         lock.unlock()
     }
 
     func reset() { lock.lock(); values.removeAll(keepingCapacity: true); lock.unlock() }
-    func snapshot() -> [String] { lock.lock(); defer { lock.unlock() }; return values }
+    func snapshot() -> [String] { lock.lock(); defer { lock.unlock() }; return values.map { "\($0.time): \($0.text)" } }
     func contains(_ text: String) -> Bool { snapshot().contains { $0.contains(text) } }
+    func contains(_ text: String, from start: Double, through end: Double) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return values.contains { $0.time >= start && $0.time <= end && $0.text.contains(text) }
+    }
 }
