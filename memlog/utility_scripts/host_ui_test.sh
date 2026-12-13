@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT_DIR"
+CACHE_ARGS=("$@")
 DRY_RUN=false
 if [[ "${1:-}" == --dry-run ]]; then DRY_RUN=true; shift; fi
 
@@ -112,6 +113,13 @@ if [[ "$LANE_NAME" == stability ]]; then
 fi
 
 # Share the focused helper's cooperating lease; refuse unrelated active builds as well.
+CACHE_OPTIONS=()
+if [[ -z "$RUNTIME_PLAN" && " $* " != *" -derivedDataPath "* ]]; then
+  if [[ -z "${PROXY_CACHE_OWNER:-}" ]]; then
+    exec ruby "$ROOT_DIR/memlog/utility_scripts/build_cache.rb" proxy proxy-test host "${CACHE_ARGS[@]}"
+  fi
+  CACHE_OPTIONS=(-derivedDataPath "$ROOT_DIR/build/DevelopmentDerivedData")
+fi
 SERIAL_STATE="$ROOT_DIR/build/FocusedValidation"
 [[ ! -L "$ROOT_DIR/build" && ! -L "$SERIAL_STATE" && ! -L "$SERIAL_STATE/serial.lock" ]] || exit 65
 mkdir -p "$SERIAL_STATE"
@@ -147,6 +155,7 @@ xcodebuild test-without-building \
   -resultBundlePath "$RESULT_BUNDLE"
 else
 xcodebuild test \
+  "${CACHE_OPTIONS[@]}" \
   "${DIAGNOSTIC_OPTIONS[@]}" \
   "$@" \
   -scheme "$SCHEME_NAME" \

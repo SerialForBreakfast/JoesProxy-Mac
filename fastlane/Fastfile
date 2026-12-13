@@ -41,6 +41,15 @@ def version_config_value(key)
   line.split("=", 2).last.strip
 end
 
+require File.join(REPO_ROOT, "memlog/utility_scripts/build_cache")
+
+def with_proxy_cache(lane)
+  cache = BuildCache.new(REPO_ROOT, :proxy)
+  # Explicit release and external owner paths retain their own lifecycle.
+  return yield(nil) unless DERIVED_DATA_DIR == cache.path
+  cache.run(lane) { yield(cache) }
+end
+
 default_platform(:mac)
 
 platform :mac do
@@ -55,29 +64,31 @@ platform :mac do
   # ---------------------------------------------------------------------------
   desc "Run unit tests"
   lane :test do |options|
-    run_id = Time.now.strftime("%Y%m%d-%H%M%S")
-    scan(
-      project: PROJECT_PATH,
-      scheme: SCHEME,
-      destination: "platform=macOS",
-      testplan: "JoesProxy-Policy",
-      parallel_testing: false,
-      derived_data_path: DERIVED_DATA_DIR,
-      cloned_source_packages_path: PACKAGES_DIR,
-      output_directory: File.join(BUILD_DIR, "release-test-results", run_id),
-      buildlog_path: File.join(BUILD_DIR, "release-test-logs", run_id),
-      result_bundle: true,
-      # `test` builds its products; avoid a second, differently instrumented `build` action.
-      skip_build: true,
-      skip_package_dependencies_resolution: true,
-      disable_package_automatic_updates: true,
-      skip_package_repository_fetches: true,
-      xcargs: "-onlyUsePackageVersionsFromResolvedFile -jobs 2 -enableAddressSanitizer NO -enableThreadSanitizer NO -enableUndefinedBehaviorSanitizer NO",
-      only_testing: ["JoesProxyTests"],
-      clean: options.fetch(:clean, false),
-      output_style: "raw",
-      xcodebuild_formatter: ""
-    )
+    with_proxy_cache('test') do
+      run_id = Time.now.strftime("%Y%m%d-%H%M%S")
+      scan(
+        project: PROJECT_PATH,
+        scheme: SCHEME,
+        destination: "platform=macOS",
+        testplan: "JoesProxy-Policy",
+        parallel_testing: false,
+        derived_data_path: DERIVED_DATA_DIR,
+        cloned_source_packages_path: PACKAGES_DIR,
+        output_directory: File.join(BUILD_DIR, "release-test-results", run_id),
+        buildlog_path: File.join(BUILD_DIR, "release-test-logs", run_id),
+        result_bundle: true,
+        # `test` builds its products; avoid a second, differently instrumented `build` action.
+        skip_build: true,
+        skip_package_dependencies_resolution: true,
+        disable_package_automatic_updates: true,
+        skip_package_repository_fetches: true,
+        xcargs: "-onlyUsePackageVersionsFromResolvedFile -jobs 2 -enableAddressSanitizer NO -enableThreadSanitizer NO -enableUndefinedBehaviorSanitizer NO",
+        only_testing: ["JoesProxyTests"],
+        clean: options.fetch(:clean, false),
+        output_style: "raw",
+        xcodebuild_formatter: ""
+      )
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -85,13 +96,14 @@ platform :mac do
   # ---------------------------------------------------------------------------
   desc "Debug build (no signing)"
   lane :build do
-    xcodebuild(
-      project: PROJECT_PATH,
-      scheme: SCHEME,
-      destination: "platform=macOS",
-      configuration: "Debug",
-      clean: true
-    )
+    with_proxy_cache('build') do |cache|
+      command = proc do
+        sh("xcodebuild", "build", "-project", PROJECT_PATH, "-scheme", SCHEME,
+           "-destination", "platform=macOS", "-configuration", "Debug",
+           "-derivedDataPath", DERIVED_DATA_DIR, "-clonedSourcePackagesDirPath", PACKAGES_DIR)
+      end
+      cache ? cache.measure(&command) : command.call
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -282,48 +294,52 @@ platform :mac do
   # ---------------------------------------------------------------------------
   desc "Capture deterministic JoesProxy UI screenshots with pre-populated demo sessions (no network)"
   lane :screenshots do
-    output_dir = File.expand_path("screenshots", File.dirname(__FILE__))
-    attachments_dir = File.join(output_dir, "attachments")
-    FileUtils.mkdir_p(output_dir)
-    FileUtils.rm_rf(attachments_dir)
+    with_proxy_cache('screenshots') do
+      output_dir = File.expand_path("screenshots", File.dirname(__FILE__))
+      attachments_dir = File.join(output_dir, "attachments")
+      FileUtils.mkdir_p(output_dir)
+      FileUtils.rm_rf(attachments_dir)
 
-    result_bundle_path = File.join(output_dir, "JoesProxy.xcresult")
-    FileUtils.rm_rf(result_bundle_path) if File.exist?(result_bundle_path)
+      result_bundle_path = File.join(output_dir, "JoesProxy.xcresult")
+      FileUtils.rm_rf(result_bundle_path) if File.exist?(result_bundle_path)
 
-    scan(
-      project:       PROJECT_PATH,
-      scheme:        SCHEME,
-      destination:   "platform=macOS",
-      only_testing:  [
-        "JoesProxyUITests/ScreenshotUITests/testCaptureTableScreenshotWithDemoSessions",
-        "JoesProxyUITests/ScreenshotUITests/testCaptureExplorerScreenshotWithDemoSessions",
-        "JoesProxyUITests/ScreenshotUITests/testCaptureTableScreenshotWithAccessibilityTextSize",
-        "JoesProxyUITests/ScreenshotUITests/testCaptureExplorerScreenshotWithAccessibilityTextSize"
-      ],
-      output_directory:  output_dir,
-      output_types:      "html,junit",
-      result_bundle:     true,
-      result_bundle_path: result_bundle_path,
-      clean: true,
-      output_style: "raw",
-      xcodebuild_formatter: ""
-    )
+      scan(
+        project:       PROJECT_PATH,
+        derived_data_path: DERIVED_DATA_DIR,
+        cloned_source_packages_path: PACKAGES_DIR,
+        scheme:        SCHEME,
+        destination:   "platform=macOS",
+        only_testing:  [
+          "JoesProxyUITests/ScreenshotUITests/testCaptureTableScreenshotWithDemoSessions",
+          "JoesProxyUITests/ScreenshotUITests/testCaptureExplorerScreenshotWithDemoSessions",
+          "JoesProxyUITests/ScreenshotUITests/testCaptureTableScreenshotWithAccessibilityTextSize",
+          "JoesProxyUITests/ScreenshotUITests/testCaptureExplorerScreenshotWithAccessibilityTextSize"
+        ],
+        output_directory:  output_dir,
+        output_types:      "html,junit",
+        result_bundle:     true,
+        result_bundle_path: result_bundle_path,
+        clean: false,
+        output_style: "raw",
+        xcodebuild_formatter: ""
+      )
 
-    xcresult_path = lane_context[SharedValues::SCAN_GENERATED_XCRESULT_PATH] || result_bundle_path
-    UI.user_error!("No .xcresult bundle found at #{result_bundle_path}") unless File.exist?(xcresult_path)
+      xcresult_path = lane_context[SharedValues::SCAN_GENERATED_XCRESULT_PATH] || result_bundle_path
+      UI.user_error!("No .xcresult bundle found at #{result_bundle_path}") unless File.exist?(xcresult_path)
 
-    FileUtils.mkdir_p(attachments_dir)
-    sh("xcrun xcresulttool export attachments --path '#{xcresult_path}' --output-path '#{attachments_dir}'")
+      FileUtils.mkdir_p(attachments_dir)
+      sh("xcrun xcresulttool export attachments --path '#{xcresult_path}' --output-path '#{attachments_dir}'")
 
-    png_count = Dir.glob(File.join(attachments_dir, "**", "*.png")).count
-    UI.user_error!("Expected at least 4 screenshot PNGs in #{attachments_dir}, found #{png_count}") if png_count < 4
+      png_count = Dir.glob(File.join(attachments_dir, "**", "*.png")).count
+      UI.user_error!("Expected at least 4 screenshot PNGs in #{attachments_dir}, found #{png_count}") if png_count < 4
 
-    copied = copy_screenshots_to_ui_review!(attachments_dir)
-    UI.user_error!("Expected 4 ui-review PNG copies, got #{copied.count}") if copied.count < 4
+      copied = copy_screenshots_to_ui_review!(attachments_dir)
+      UI.user_error!("Expected 4 ui-review PNG copies, got #{copied.count}") if copied.count < 4
 
-    UI.success("Screenshots extracted to #{attachments_dir}")
-    UI.success("Screenshots copied to memlog/ui-review (#{copied.count} files)")
-    UI.success("Screenshots lane complete. Output: #{output_dir}")
+      UI.success("Screenshots extracted to #{attachments_dir}")
+      UI.success("Screenshots copied to memlog/ui-review (#{copied.count} files)")
+      UI.success("Screenshots lane complete. Output: #{output_dir}")
+    end
   end
 
   # ---------------------------------------------------------------------------

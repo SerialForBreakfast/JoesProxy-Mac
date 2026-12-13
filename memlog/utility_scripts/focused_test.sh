@@ -15,8 +15,9 @@ PREFLIGHT_OPTIONS=()
 REUSE_BUILD=false
 DRY_RUN=false
 PREPARE_ONLY=false
-DERIVED_DATA=""
-PACKAGES=""
+CACHE_ARGS=("$@")
+DERIVED_DATA="build/DevelopmentDerivedData"
+PACKAGES="build/SourcePackages"
 RETRY_CHANGE=""
 SOAK_PROFILE=""
 TEST_ALLOWANCE=120
@@ -118,6 +119,10 @@ if [[ "$DRY_RUN" == true ]]; then
   exit 0
 fi
 
+# Keep explicit certified lanes separate. A dry run never acquires a cache.
+if [[ "$DERIVED_DATA" == "$ROOT_DIR/build/DevelopmentDerivedData" && -z "${PROXY_CACHE_OWNER:-}" ]]; then
+  exec ruby "$ROOT_DIR/memlog/utility_scripts/build_cache.rb" proxy proxy-test focused "${CACHE_ARGS[@]}"
+fi
 STATE="$ROOT_DIR/build/FocusedValidation"
 [[ ! -L "$ROOT_DIR/build" && ! -L "$STATE" && ! -L "$STATE/serial.lock" ]] || exit 65
 mkdir -p "$STATE"
@@ -145,6 +150,9 @@ if [[ "$REUSE_BUILD" == false ]]; then
   echo "==> build-for-testing ($SCHEME, $TEST_PLAN)"
   python3 -B "$ROOT_DIR/memlog/utility_scripts/bounded_build.py" --seconds "$BUILD_TIMEOUT" -- xcodebuild build-for-testing "${BUILD_OPTIONS[@]}" "${TEST_SELECTIONS[@]}" > "$RUN_DIR/build.log" 2>&1 || { echo "Preparation failed/timeboxed: $RUN_DIR/build.log. Inspect remaining processes before retry; no test started."; exit 65; }
   BUILD_SECONDS=$((SECONDS - STARTED))
+  if [[ "${PROXY_CACHE_OWNER:-}" == "$PPID" && "${PROXY_CACHE_SECONDS:-}" == "$ROOT_DIR/build/.build-cache/"* ]]; then
+    print -r -- "$BUILD_SECONDS" > "$PROXY_CACHE_SECONDS"
+  fi
   AFTER=$(python3 -B "$PREFLIGHT" "${PREFLIGHT_OPTIONS[@]}" --lane "$LANE" --derived-data "$DERIVED_DATA" --packages "$PACKAGES" "${SELECTION_NAMES[@]}")
   [[ "$INPUTS" == "$AFTER" ]] || { echo "Inputs changed during build; refusing to certify or run stale products."; exit 65; }
   python3 -B "$PREFLIGHT" "${PREFLIGHT_OPTIONS[@]}" --lane "$LANE" --derived-data "$DERIVED_DATA" --packages "$PACKAGES" --products "${SELECTION_NAMES[@]}" > "$RUN_DIR/build-receipt.json"
