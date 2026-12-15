@@ -42,7 +42,7 @@ final class SetupRecoveryUITests: XCTestCase {
         let sheet = app.sheets.firstMatch
         sheet.radioButtons["Apple TV"].click()
         sheet.buttons["Apple TV Setup Guide"].click()
-        XCTAssertTrue(app.staticTexts["Set Up JoesProxy"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Apple TV Setup"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'SDK'")).firstMatch.exists)
     }
 
@@ -218,10 +218,11 @@ final class SetupRecoveryUITests: XCTestCase {
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
         for (title, heading, name) in [
             ("Certificate", "Set up HTTPS on this Mac", "certificate"),
-            ("Proxy", "Start the proxy", "proxy"),
+            ("Proxy", "Proxy listener", "proxy"),
             ("Verify Capture", "Verify a live request", "verifyCapture"),
             ("Devices", "Connect a device (optional)", "devices"),
-            ("MCP/CLI", "Connect a command-line client (optional)", "mcpCLI")
+            ("Agent/CLI", "Connect your agent", "mcpCLI"),
+            ("Ready", "Your setup", "ready")
         ] {
             if name == "mcpCLI" {
                 // macOS fits the sheet when it opens. Give the longer client checklist its own opening size.
@@ -236,7 +237,7 @@ final class SetupRecoveryUITests: XCTestCase {
                     menu.click()
                     app.menuItems[title].click()
                 } else {
-                    sheet.radioButtons[title].click()
+                    sheet.buttons[title].click()
                 }
             }
             XCTAssertTrue(sheet.staticTexts[heading].waitForExistence(timeout: 3))
@@ -255,16 +256,16 @@ final class SetupRecoveryUITests: XCTestCase {
         let sheet = app.sheets.firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
         let close = sheet.buttons["Close"]
-        for (title, heading) in [("Certificate", "Set up HTTPS on this Mac"), ("Proxy", "Start the proxy"),
+        for (title, heading) in [("Certificate", "Set up HTTPS on this Mac"), ("Proxy", "Proxy listener"),
                                  ("Verify Capture", "Verify a live request"), ("Devices", "Connect a device (optional)"),
-                                 ("MCP/CLI", "Connect a command-line client (optional)")] {
+                                 ("Agent/CLI", "Connect your agent"), ("Ready", "Your setup")] {
             if title != "Certificate" {
                 let menu = sheet.popUpButtons["guidedSetupSectionPicker"]
                 if menu.exists {
                     menu.click()
                     app.menuItems[title].click()
                 } else {
-                    sheet.radioButtons[title].click()
+                    sheet.buttons[title].click()
                 }
             }
             XCTAssertTrue(sheet.staticTexts[heading].waitForExistence(timeout: 2))
@@ -290,6 +291,11 @@ final class SetupRecoveryUITests: XCTestCase {
         let guidedSetup = identifiedElement("guidedSetupRepairView", in: app)
         XCTAssertTrue(guidedSetup.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Verify a live request"].exists)
+        XCTAssertFalse(app.buttons["guidedSetupFinish"].exists)
+        app.buttons["guidedSetupSkip"].click()
+        XCTAssertTrue(app.staticTexts["Connect your agent"].waitForExistence(timeout: 3))
+        app.buttons["guidedSetupSkip"].click()
+        XCTAssertTrue(app.staticTexts["Your setup"].waitForExistence(timeout: 3))
         let finish = app.buttons["guidedSetupFinish"]
         XCTAssertTrue(finish.isHittable)
         finish.click()
@@ -387,7 +393,7 @@ final class SetupRecoveryUITests: XCTestCase {
     }
 
     @MainActor
-    func testFirstRunPathChoiceThenStartFirstCaptureShowsInspectorCompanion() throws {
+    func testManualFirstRunOpensCertificateAndCanSkipOptionalStages() throws {
         let app = XCUIApplication()
         app.launchArguments = [
             "--ui-test-primary-screen",
@@ -398,20 +404,16 @@ final class SetupRecoveryUITests: XCTestCase {
         ]
         app.launchJoesProxyForTesting()
 
-        let pathChoice = identifiedElement("firstRunPathChoiceView", in: app)
-        XCTAssertTrue(pathChoice.waitForExistence(timeout: 5))
-        XCTAssertTrue(identifiedElement("startFirstCaptureButton", in: app).waitForExistence(timeout: 2))
-        XCTAssertTrue(identifiedElement("connectAnAgentButton", in: app).waitForExistence(timeout: 2))
-        XCTAssertTrue(identifiedElement("openInspectorButton", in: app).waitForExistence(timeout: 2))
-        XCTAssertFalse(identifiedElement("guidedSetupRepairView", in: app).exists)
-
-        identifiedElement("startFirstCaptureButton", in: app).click()
-
         let setupSheet = app.sheets.firstMatch
-        XCTAssertTrue(setupSheet.staticTexts["Start the proxy"].waitForExistence(timeout: 5))
+        XCTAssertTrue(setupSheet.staticTexts["Set up HTTPS on this Mac"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.identifiedElement("firstRunPathChoiceView").exists)
         setupSheet.buttons["guidedSetupNext"].click()
-        XCTAssertTrue(setupSheet.staticTexts["Verify a live request"].waitForExistence(timeout: 3))
-        XCTAssertEqual(setupSheet.buttons["guidedSetupRunLiveChecks"].label, "Run HTTP check")
+        for title in ["Proxy listener", "Verify a live request", "Connect a device (optional)", "Connect your agent"] {
+            XCTAssertTrue(setupSheet.staticTexts[title].waitForExistence(timeout: 3))
+            let skip = title.hasPrefix("Connect")
+            setupSheet.buttons[skip ? "guidedSetupSkip" : "guidedSetupNext"].click()
+        }
+        XCTAssertTrue(setupSheet.staticTexts["Your setup"].waitForExistence(timeout: 3))
         setupSheet.buttons["guidedSetupFinish"].click()
 
         XCTAssertTrue(app.textFields["sessionSearchField"].waitForExistence(timeout: 5))

@@ -43,7 +43,8 @@ final class UITestCertificateAuthority: CertificateAuthorityProviding {
     static let demoIdentity = RootCertificateIdentity(
         label: CertificateNaming.productionRootCA,
         subjectSummary: "JoesProxy Root CA",
-        certificateData: Data([0x00, 0x01, 0x02]),
+        // Public synthetic certificate, valid 2026–2031; no usable private signing key.
+        certificateData: Data(base64Encoded: "MIIDEzCCAfugAwIBAgIUZ/nWZD6QBH59Cb+DFfpKSR3HFLUwDQYJKoZIhvcNAQELBQAwGTEXMBUGA1UEAwwOSm9lc1Byb3h5IFRlc3QwHhcNMjYwNjEwMTU1NDIxWhcNMzEwNjA5MTU1NDIxWjAZMRcwFQYDVQQDDA5Kb2VzUHJveHkgVGVzdDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAKmljhg6KGVogS38xnnxMRMLg9nb78IcklDC7OKgrAUAa3EBWG130CCXxD1Rr+eoJmqccJnEfXuTe/cmIHYpIPKmS8ly/8xRLRy30dCAqIlFbbduUrC7G6q2IHrzEZp+nI1oqAv3TlOZ5/e6SsjtyoLB3jM/YwrtIVJAXyfoP5bsyH9g69CMXtbICl0BLG7lt9Ufy5HibIlqBvjBIiGqB/KfJX26opoEjmY4eyzWE2wwAKZdoAV2jHX+jB/jQZLDXGSFAw+CJhxaRrVFOvPUIWjCnZYwSbZd2ZPjNcIF9JpG/0PaqsGJFGLNBUnxJOO4uFR+HArhw4y9TMfwDFMHXlUCAwEAAaNTMFEwHQYDVR0OBBYEFLwEHshGlWmyigrn4+1cqQaV7myQMB8GA1UdIwQYMBaAFLwEHshGlWmyigrn4+1cqQaV7myQMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAHS392tjhl0UxA1bWLqDr1kUqJ6XijD/wQkaKHL7y5gwzLeHM0eWyWeaFWqPLqHnY4/IjGgAYaDutGOcali5YoiNMOeKoWn/wOymYAkDz9gmcp0AYsPt6v3wqdvPOE6jq/mV7xxo+EFo94YeI5cQgADbq/tUdG4zSiL82+D+S7fs3vywOPymMDoJ7yAzbaCSbJg/Vg+Tn5yqlSET6/nVUbxEJw/rQTJ5tMJNhzYIQ/DQ8bCnh012du4AGpaLd17xr6IOM5MXhUJafcVjcbazVHy/p5mCRwmlBE3q+LW7lEYQHrQNGGeXGB6nf8KjEevvWlqP7NfgMAWVQIEqJTSsJDk=")!,
         privateKeyData: Data([0x03, 0x04, 0x05])
     )
 }

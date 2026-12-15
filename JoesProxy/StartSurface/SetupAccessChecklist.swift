@@ -9,7 +9,6 @@ struct SetupAccessChecklist: View {
     let selfValidationCoordinator: MCPSelfValidationCoordinator
     @State private var managementDestination: MCPPipelineStatus.ManagementDestination?
     @State private var credentialError: String?
-    @State private var listener: String?
     @State private var destinations: String?
     @State private var routing: Bool?
     @State private var localServers: Bool?
@@ -29,15 +28,10 @@ struct SetupAccessChecklist: View {
         VStack(alignment: .leading, spacing: 10) {
             if scope == .all {
                 Text("Capture and agent preferences").appFont(.headline, scale: textScale)
-                Text("Select the access you need and choose Save Preferences.")
+                Text("Select the access you need. Save changed settings before leaving.")
             }
             if scope != .client {
-                LabeledContent("Proxy listening port") {
-                    TextField("Listening port", text: draft($listener, current: settings.savedListeningPort))
-                        .textFieldStyle(.roundedBorder)
-                        .disabled(!settings.canEditProxyPort)
-                }
-                if !settings.canEditProxyPort { Text(settings.proxyPortEditingHelpText) }
+                SetupPortEditor(flow: controller.setupFlow)
                 Toggle("Route this Mac’s traffic when I manually start the proxy", isOn: draft($routing, current: settings.isSystemProxyManagementEnabled))
                 if routing == true { Text(settings.systemProxyConsentMessage) }
                 DisclosureGroup("Advanced capture settings") {
@@ -57,8 +51,9 @@ struct SetupAccessChecklist: View {
                     Toggle("Allow the local CLI to start MCP", isOn: draft($cliStartup, current: controller.isCLIAutomationStartEnabled))
                 }
             }
-            Button("Save Preferences", action: savePreferences)
-                .disabled(listener == nil && destinations == nil && routing == nil && localServers == nil && cliStartup == nil)
+            if destinations != nil || routing != nil || localServers != nil || cliStartup != nil {
+                Button(scope == .client ? "Save connection settings" : "Save routing and advanced settings", action: savePreferences)
+            }
             if let preferenceMessage { Text(preferenceMessage) }
             if scope != .proxy {
                 Divider()
@@ -90,7 +85,7 @@ struct SetupAccessChecklist: View {
                                 Label { Text("Keychain approval required for this client") } icon: {
                                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
                                 }
-                                Text("Unlock requests access for this client only. Enter a password only in the macOS dialog; denying access does not revoke enrollment.")
+                                Text("Unlock requests access for this client only. macOS shows its password dialog only after you choose Unlock. Enter a password only in that dialog; denying access does not revoke enrollment.")
                                 Button("Unlock credential for " + client.displayName) {
                                     Task {
                                         do {
@@ -169,7 +164,7 @@ struct SetupAccessChecklist: View {
     /// Commits only reviewed values. Validate ports before applying permissions or routing consent.
     private func savePreferences() {
         let enabled = localServers ?? settings.isLoopbackMapRemoteEnabled
-        if let error = settings.applySetupPorts(listener: listener, destinations: enabled ? destinations : nil) {
+        if let error = settings.applySetupPorts(listener: nil, destinations: enabled ? destinations : nil) {
             preferenceMessage = error
             return
         }
@@ -178,7 +173,6 @@ struct SetupAccessChecklist: View {
         }
         if let localServers { settings.isLoopbackMapRemoteEnabled = localServers }
         if let cliStartup { controller.isCLIAutomationStartEnabled = cliStartup }
-        listener = nil
         destinations = nil
         routing = nil
         localServers = nil

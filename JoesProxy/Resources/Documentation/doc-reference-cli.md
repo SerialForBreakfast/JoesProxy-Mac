@@ -6,6 +6,10 @@ Generated from CLIApplication.help. These are parameterized syntax examples, not
 
 ### Local calculations and saved sources
 
+For current syntax run `joesproxyctl help`. Use `joesproxyctl doctor --json` to check connection readiness. Read the portable guide offline with `joesproxyctl setup guide --format markdown`. Use `docs read --topic setup --source live` for the running service.
+
+Use `sessions search --row-format table --retain-result` with a narrow filter to reuse matching sessions. Supply the returned ID as `--result-handle <id>` instead of a new time window for a supported calculation or audit. If coverage changed, search again and record the new selection.
+
 Local calculations and saved sources arrived in capabilities revision 26. Inventory and exact
 search require revision 27 and a locally reviewed search grant. Check the running app before use.
 
@@ -77,8 +81,18 @@ joesproxyctl capture calculate --session-ids <id> --dataset responseJSON --selec
 ## Filter captured metadata calculations {#filter-captured-metadata-calculations}
 
 ```text
-joesproxyctl capture calculate --started-after <ISO8601> --started-before <ISO8601> [--method GET] [--domain <text>] [--path-contains <text>] --dataset sessionMetadata --operation rowCount
+joesproxyctl capture calculate --started-after <ISO8601> --started-before <ISO8601> [--method GET] [--domain <text>] [--path-contains <text>] --dataset sessionMetadata (--operation rowCount | --operation groupCount --field-pointer /startedAtBucket --bucket-seconds <1...3600> | --operation numericSummary --field-pointer /durationMs [--percentiles 50,95,99])
 ```
+
+`/startedAtBucket` returns dense UTC-aligned bucket counts (at most 500 buckets). `numericSummary` also accepts `/responseBytes`, which needs safe-header disclosure. `--percentiles` accepts any of 50, 90, 95 and 99. `--result-handle <id>` (from `sessions search --retain-result`) replaces the time window to aggregate exactly that retained set.
+
+## Measure captured LLM requests {#measure-captured-llm-requests}
+
+```text
+joesproxyctl capture calculate --started-after <ISO8601> --started-before <ISO8601> [--path-contains <text>] --dataset llmExchanges (--operation groupCount --field-pointer /model | --operation numericSummary --field-pointer /toolDefinitionBytes)
+```
+
+`--dataset llmExchanges` measures captured LLM provider requests: byte sizes of tool definitions, tool results and bodies, and token counts copied from the provider's usage report (`/reportedInputTokens` and similar). It needs body-read approval.
 
 ## Register a saved source {#register-saved-source}
 
@@ -337,7 +351,7 @@ joesproxyctl capture activity (--since-marker <session-id> | --since-sequence <n
 ## Command 30 {#command-b47b63e47b882fc7}
 
 ```text
-joesproxyctl sessions list|search [filters] [--status-code <n>] [--status-class 2xx|3xx|4xx|5xx|error|non200] [--min-duration-ms <ms>] [--has-override-hit|--no-override-hit] [--body-available|--no-body-available] [--deduplicate-by endpoint] [--include-auth-chain]
+joesproxyctl sessions list|search [filters] [--status-code <n>] [--status-class 2xx|3xx|4xx|5xx|error|non200] [--min-duration-ms <ms>] [--has-override-hit|--no-override-hit] [--body-available|--no-body-available] [--deduplicate-by endpoint] [--include-auth-chain] [--row-format table] [--retain-result] [--result-handle <id>]
 ```
 
 ## Command 31 {#command-1d391102ffe95d92}
@@ -915,10 +929,18 @@ joesproxyctl hypothesis step --graph-id <uuid> [--evidence-matches] --evidence-s
 joesproxyctl hypothesis report --graph-id <uuid>
 ```
 
+## Audit captured LLM conversations {#audit-captured-llm-conversations}
+
+```text
+joesproxyctl llm audit (--started-after <ISO8601> --started-before <ISO8601> [--path-contains <text>] | --session-ids <id,id,...> | --result-handle <id>) [--finding-limit <1...25>] [--include-timeline]
+```
+
+Rebuilds agent conversations from captured LLM provider requests and ranks findings by bytes: tool results resent on later turns, tool definitions, prompt prefix changes, duplicate and failed calls. Returns no prompt or tool content. Needs body-read approval.
+
 ## Command 121 {#command-d75993eeebca4585}
 
 ```text
-joesproxyctl llm stream inspect [--session-ids <id,id,...>] [--canaries <s1,s2,...>]
+joesproxyctl llm stream inspect [--session-ids <id,id,...>] [--canaries <s1,s2,...>] [--projection summary|full]
 ```
 
 ## Command 122 {#command-320271c761a65997}

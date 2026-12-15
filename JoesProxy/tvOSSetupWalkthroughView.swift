@@ -4,39 +4,77 @@ import UniformTypeIdentifiers
 
 /// Walkthrough for configuring an Apple TV to use JoesProxy for HTTPS inspection.
 /// Accessible from Help > Apple TV Setup Guide.
+///
+/// One screen of four steps, laid out like the iPhone and iPad guide. Each row shows its own
+/// status, so there is no separate status panel. The next step that needs the user opens
+/// automatically; any row can be opened to see its action and short instructions. Steps the app
+/// cannot observe on the Apple TV (installing the profile, turning on trust) are confirmed by the
+/// user and saved, so they stay done when the guide is reopened.
 struct TVOSSetupWalkthroughView: View {
     @EnvironmentObject private var presentationState: AppPresentationState
-    @State private var documentationLoaded = false
     @Binding var isPresented: Bool
     @ObservedObject var viewModel: ProxyViewModel
+    @ObservedObject var confirmations: DeviceSetupConfirmationStore
     @State private var networkInfo = LocalNetworkInfo(lanIP: nil, bonjourName: nil)
     @State private var proxyHostOverride: String = ""
-    @State private var stepCompletedAt: [Int: Date] = [:]
-    @State private var confirmedSteps: Set<Int> = []
-    @State private var managedExportAlert: ExportAlertContext?
-    @State private var showLimitations = false
-    @State private var showTroubleshooting = false
+    @State private var profileSaved = false
+    @State private var exportAlert: ExportAlertContext?
+    @State private var expandedStep: Int?
+
+    enum Step: Int, CaseIterable {
+        case macReady = 1, installProfile, trustCertificate, checkTraffic
+
+        var title: String {
+            switch self {
+            case .macReady: "Get this Mac ready"
+            case .installProfile: "Install the profile"
+            case .trustCertificate: "Turn on full trust"
+            case .checkTraffic: "Check traffic"
+            }
+        }
+
+        var summary: String {
+            switch self {
+            case .macReady: "Start the proxy and create the HTTPS certificate."
+            case .installProfile: "Save a proxy profile and install it with Apple Configurator."
+            case .trustCertificate: "Let the Apple TV trust JoesProxy for HTTPS."
+            case .checkTraffic: "Watch for a request from the Apple TV."
+            }
+        }
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                leftPanel
-                Divider()
-                rightPanel
-            }
-            statusBar
-        }
-        .frame(minWidth: 820, maxWidth: .infinity, minHeight: 580, maxHeight: .infinity)
-        .joesProxyResizableWorkspaceSheet(minWidth: 820, minHeight: 580)
-        .opacity(documentationLoaded ? 1 : 0)
-        .loadHelpDocumentation { documentationLoaded = true }
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Reset") {
-                    confirmedSteps = []
-                    stepCompletedAt = [:]
+        VStack(alignment: .leading, spacing: 14) {
+            DeviceSetupProgressHeader(
+                title: "Apple TV Setup",
+                purpose: "Route a supervised Apple TV's traffic through JoesProxy so you can inspect HTTPS.",
+                states: Step.allCases.map(state),
+                nextStepTitle: nextStep?.title
+            )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    DeviceSetupStepList {
+                        ForEach(Step.allCases, id: \.self) { step in
+                            if step != .macReady { Divider() }
+                            DeviceSetupStepRow(
+                                number: step.rawValue,
+                                title: step.title,
+                                summary: step.summary,
+                                state: state(step),
+                                isExpanded: expansion(step)
+                            ) {
+                                details(step)
+                            }
+                        }
+                    }
+                    DisclosureGroup("Troubleshooting") { troubleshootingContent }
+                        .accessibilityIdentifier("tvosSetupTroubleshooting")
                 }
+                .padding(.bottom, 8)
             }
+        }
+        .deviceSetupSheetSize()
+        .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") { isPresented = false }
             }
@@ -47,457 +85,279 @@ struct TVOSSetupWalkthroughView: View {
                 proxyHostOverride = networkInfo.lanIP ?? ""
             }
             viewModel.captureSetupNetworkSnapshot()
-            if confirmedSteps.isSuperset(of: [1, 2]) {
+            expandedStep = nextStep?.rawValue
+            // Once the Apple TV is set up, reopening the guide checks traffic straight away.
+            if state(.trustCertificate).isDone, viewModel.deviceVerifyResult == .ready {
                 viewModel.startDeviceVerify()
             }
         }
         .onDisappear {
             viewModel.cancelDeviceVerify()
         }
-        .alert(item: $managedExportAlert) { ctx in
-            Alert(title: Text(ctx.title), message: Text(ctx.message), dismissButton: .default(Text("OK")))
+        .alert(item: $exportAlert) { context in
+            Alert(title: Text(context.title), message: Text(context.message), dismissButton: .default(Text("OK")))
         }
-    }
-
-    // MARK: - Left Panel
-
-    private var leftPanel: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Set Up JoesProxy")
-                    .font(.title2)
-                    .fontWeight(.semibold)
-                Text(HelpDocumentation.text("setup-tvos", section: "p1"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.bottom, 20)
-
-            macConnectionCard
-                .padding(.bottom, 14)
-
-            profileExportCard
-                .padding(.bottom, 14)
-
-            Spacer(minLength: 0)
-
-            VStack(alignment: .leading, spacing: 10) {
-                statusPill("Proxy", status: proxyPrerequisiteStatus,
-                           actionTitle: viewModel.canStartProxy ? "Start" : nil,
-                           action: viewModel.canStartProxy ? { viewModel.startProxy() } : nil)
-                statusPill("Certificate", status: certificatePrerequisiteStatus,
-                           actionTitle: certificateActionTitle == nil ? nil : "Setup",
-                           action: certificateActionTitle == nil ? nil : { presentationState.presentCertificateSetup() })
-                statusPill("Firewall", status: .manual, actionTitle: nil, action: nil)
-            }
-        }
-        .padding(20)
-        .frame(width: 280)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var macConnectionCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "desktopcomputer")
-                    .foregroundStyle(.secondary)
-                    .font(.subheadline)
-                Text("This Mac")
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-                Spacer()
-                Circle()
-                    .fill(proxyIsRunning ? Color.green : Color.orange)
-                    .frame(width: 7, height: 7)
-                Text(proxyIsRunning ? "Proxy running" : "Proxy off")
-                    .font(.caption2)
-                    .foregroundStyle(proxyIsRunning ? .green : .orange)
-            }
-            if let bonjour = networkInfo.bonjourName {
-                Text(normalizedHost(bonjour))
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            if let ip = networkInfo.lanIP {
-                Text(ip)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(12)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var profileExportCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Export Profile")
-                .font(.subheadline)
-                .fontWeight(.semibold)
-            Text("Mac proxy address baked into the profile.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                TextField("IP address", text: $proxyHostOverride)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
-                    .frame(maxWidth: 140)
-                Text(verbatim: ":\(viewModel.configuration.proxyPort)")
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            Button("Export Profile\u{2026}", action: exportManagedProfile)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(proxyHostOverride.trimmingCharacters(in: .whitespaces).isEmpty)
-        }
-        .padding(12)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    // MARK: - Right Panel
-
-    private var rightPanel: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    stepStrip
-                        .padding(.bottom, 4)
-                    step1Card
-                    step2Card
-                    step3Card
-                    DisclosureGroup("Limitations", isExpanded: $showLimitations) {
-                        limitationsContent
-                    }
-                    .id("limitations")
-                    DisclosureGroup("Troubleshooting", isExpanded: $showTroubleshooting) {
-                        troubleshootingContent
-                    }
-                    .id("troubleshooting")
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .onChange(of: showLimitations) { _, open in
-                if open { withAnimation { proxy.scrollTo("limitations", anchor: .top) } }
-            }
-            .onChange(of: showTroubleshooting) { _, open in
-                if open { withAnimation { proxy.scrollTo("troubleshooting", anchor: .top) } }
+        .onChange(of: Step.allCases.map { state($0).isDone }) { _, _ in
+            // When the open step is finished, move on to the next one that needs the user.
+            if let expandedStep, let step = Step(rawValue: expandedStep), state(step).isDone {
+                self.expandedStep = nextStep?.rawValue
             }
         }
     }
 
-    // MARK: - Step Strip
+    // MARK: - State
 
-    private var stepStrip: some View {
-        HStack(alignment: .top, spacing: 0) {
-            stepPill(number: 1, label: "Install Profile", done: confirmedSteps.contains(1))
-            connectorLine(done: confirmedSteps.contains(1))
-            stepPill(number: 2, label: "Trust Cert", done: confirmedSteps.contains(2))
-            connectorLine(done: confirmedSteps.contains(2))
-            stepPill(number: 3, label: "Verify", done: step3Done)
-        }
+    /// Both Apple TV confirmations depend on the root certificate: a new certificate has to be
+    /// installed and trusted again.
+    private var trustContext: DeviceSetupConfirmationContext {
+        .init(certificateFingerprint: viewModel.currentCertificateFingerprint)
     }
 
-    private func stepPill(number: Int, label: String, done: Bool) -> some View {
-        VStack(spacing: 4) {
-            ZStack {
-                Circle()
-                    .fill(done ? Color.accentColor : Color.secondary.opacity(0.15))
-                    .frame(width: 28, height: 28)
-                if done {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                } else {
-                    Text("\(number)")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(done ? .primary : .secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: 66)
-        }
-    }
-
-    private func connectorLine(done: Bool) -> some View {
-        Rectangle()
-            .fill(done ? Color.accentColor : Color.secondary.opacity(0.2))
-            .frame(height: 2)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 13)
-    }
-
-    private var step3Done: Bool {
-        if case .captured = viewModel.deviceVerifyResult { return true }
+    private var isProxyRunning: Bool {
+        if case .running = viewModel.proxyState { return true }
         return false
     }
 
-    private var deviceVerifyStatus: WalkthroughStepStatus {
-        switch viewModel.deviceVerifyResult {
-        case .ready:      return .manual
-        case .watching:   return .inProgress("Watching\u{2026}")
-        case .captured:   return .done("Traffic captured")
-        case .noTrafficDetected: return .attention("No traffic seen")
-        }
+    private var nextStep: Step? {
+        Step.allCases.first { !state($0).isDone }
     }
 
-    // MARK: - Step 1: Install Profile
-
-    private var step1Card: some View {
-        walkthroughStepCard(1, "Install Profile", status: confirmedSteps.contains(1) ? .done("Installed") : .manual) {
-            instructionStep(1, "Click \u{201c}Export Profile\u{2026}\u{201d} on the left and save the .mobileconfig file.")
-            instructionStep(2, "On the supervising Mac, open Apple Configurator \u{2192} select your Apple TV \u{2192} Add \u{2192} Profiles \u{2192} choose the file.")
-            instructionStep(3, "On the Apple TV: review the profile and tap Install. A warning screen lists Unmanaged Root Certificate, Global HTTP Proxy, and Unsigned Profile \u{2014} tap the red Install button to confirm.")
-
-            if !confirmedSteps.contains(1) {
-                Button("I Installed It") {
-                    confirmedSteps.insert(1)
-                    stepCompletedAt[1] = Date()
-                }
-                .buttonStyle(.borderedProminent)
+    func state(_ step: Step) -> DeviceSetupStepState {
+        switch step {
+        case .macReady:
+            switch viewModel.proxyState {
+            case .starting, .stopping: return .working("Starting…")
+            case .stopped, .failed: return .needsAttention("Proxy stopped")
+            case .running: break
+            }
+            return viewModel.certificateWorkflowState == .ready
+                ? .verified("Ready") : .needsAttention("Certificate needed")
+        case .installProfile:
+            // Trusting the certificate is only possible once the profile is installed.
+            if state(.trustCertificate).isDone { return state(.trustCertificate) }
+            let confirmed = DeviceSetupStepState(confirmations.state(.tvosProfileInstalled, context: trustContext))
+            if confirmed != .toDo { return confirmed }
+            // Saving the file is progress, not proof that the Apple TV installed it.
+            if profileSaved { return .working("Saved — install it") }
+            return .toDo
+        case .trustCertificate:
+            return DeviceSetupStepState(confirmations.state(.tvosCertificateTrusted, context: trustContext))
+        case .checkTraffic:
+            switch viewModel.deviceVerifyResult {
+            case .ready: return .toDo
+            case .watching: return .working("Watching…")
+            case .captured: return .verified("Traffic seen")
+            case .noTrafficDetected: return .needsAttention("No traffic yet")
             }
         }
     }
 
-    // MARK: - Step 2: Trust Certificate
+    private func expansion(_ step: Step) -> Binding<Bool> {
+        Binding(get: { expandedStep == step.rawValue },
+                set: { expandedStep = $0 ? step.rawValue : nil })
+    }
 
-    private var step2Card: some View {
-        walkthroughStepCard(2, "Trust Certificate", status: confirmedSteps.contains(2) ? .done("Trusted") : .manual) {
-            Text(HelpDocumentation.text("setup-tvos", section: "p2"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    // MARK: - Details
 
-            instructionStep(1, "On the Apple TV: Settings \u{2192} General \u{2192} About.")
-            instructionStep(2, "Scroll to the bottom and tap Certificate Trust Settings.")
-            instructionStep(3, "Tap JoesProxy Root CA (shows \u{201c}Not Trusted\u{201d}).")
-            instructionStep(4, "Tap Continue on the Root Certificate warning. It will now show \u{201c}Trusted\u{201d}.")
+    @ViewBuilder
+    private func details(_ step: Step) -> some View {
+        switch step {
+        case .macReady: macReadyDetails
+        case .installProfile: installDetails
+        case .trustCertificate: trustDetails
+        case .checkTraffic: verifyDetails
+        }
+    }
 
-            if !confirmedSteps.contains(2) {
-                Button("I Trusted It") {
-                    confirmedSteps.insert(2)
-                    stepCompletedAt[2] = Date()
-                    viewModel.startDeviceVerify()
-                }
-                .buttonStyle(.borderedProminent)
+    private var macReadyDetails: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            readinessLine(isProxyRunning ? "Proxy running on port \(String(viewModel.configuration.proxyPort))"
+                                         : proxyStoppedText,
+                          ok: isProxyRunning)
+            if viewModel.canStartProxy {
+                Button("Start Proxy") { viewModel.startProxy() }
+                    .buttonStyle(.borderedProminent)
             }
+            readinessLine(viewModel.certificateWorkflowState == .ready
+                          ? "HTTPS certificate ready on this Mac"
+                          : viewModel.certificateStatusGuidance,
+                          ok: viewModel.certificateWorkflowState == .ready)
+            if viewModel.certificateWorkflowState != .ready {
+                Button("Set Up HTTPS…") { presentationState.presentCertificateSetup() }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+    }
 
+    private var proxyStoppedText: String {
+        if case .failed(let message) = viewModel.proxyState { return message }
+        return "The proxy is not running."
+    }
+
+    private var trimmedProxyHost: String {
+        proxyHostOverride.trimmingCharacters(in: .whitespaces)
+    }
+
+    private var installDetails: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SetupNote(text: "Needs a supervised Apple TV and Apple Configurator on the Mac that supervises it.",
+                      systemImage: "exclamationmark.triangle")
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("Server").foregroundStyle(.secondary)
+                    TextField("Proxy address", text: $proxyHostOverride)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(maxWidth: 220)
+                }
+                GridRow {
+                    Text("Port").foregroundStyle(.secondary)
+                    Text(String(viewModel.configuration.proxyPort))
+                        .font(.system(.body, design: .monospaced).weight(.semibold))
+                        .textSelection(.enabled)
+                }
+            }
+            SetupNote(text: "The profile sends the Apple TV's traffic to this address. It starts as this Mac's Wi-Fi address.")
+            Button("Save Profile…", action: exportManagedProfile)
+                .buttonStyle(.borderedProminent)
+                .disabled(trimmedProxyHost.isEmpty)
+            SetupNote(text: "Saves a .mobileconfig file with the proxy and the JoesProxy certificate.")
+            Text("Then:").font(.callout.weight(.medium))
+            SetupInstructionList(steps: [
+                "In Apple Configurator, select the Apple TV, then choose Add > Profiles and pick the file.",
+                "On the Apple TV, review the profile and choose Install.",
+                "The warning lists a root certificate, a global HTTP proxy and an unsigned profile. Choose Install again.",
+            ])
+            confirmationButton(.tvosProfileInstalled, context: trustContext,
+                               title: "I installed the profile")
+        }
+    }
+
+    private var trustDetails: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SetupNote(text: "The profile adds the certificate but does not trust it.")
+            SetupInstructionList(steps: [
+                "On the Apple TV, open Settings > General > About > Certificate Trust Settings.",
+                "Choose JoesProxy Root CA, then choose Continue. It now shows Trusted.",
+            ])
+            confirmationButton(.tvosCertificateTrusted, context: trustContext,
+                               title: "I turned on full trust",
+                               afterConfirm: { viewModel.startDeviceVerify() })
+            if !state(.trustCertificate).isDone {
+                SetupNote(text: "Confirming also starts watching for Apple TV traffic.")
+            }
             Button("Why trust is required") { openHelpTopic(.certificateSetup) }
                 .buttonStyle(.link)
         }
     }
 
-    // MARK: - Step 3: Verify Capture
-
-    private var step3Card: some View {
-        walkthroughStepCard(3, "Verify Capture", status: deviceVerifyStatus) {
+    private var verifyDetails: some View {
+        VStack(alignment: .leading, spacing: 8) {
             switch viewModel.deviceVerifyResult {
             case .ready:
-                Text(HelpDocumentation.text("setup-tvos", section: "p3"))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Watch for Traffic") { viewModel.startDeviceVerify() }
+                Button("Watch for Apple TV Traffic") { viewModel.startDeviceVerify() }
                     .buttonStyle(.borderedProminent)
-
+                SetupNote(text: "Then open any app on the Apple TV.")
             case .watching:
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Watching for Apple TV traffic\u{2026}")
-                        .foregroundStyle(.secondary)
+                    Text("Watching… open any app on the Apple TV now.")
                 }
-                Text("Open any app, browse, or stream on the Apple TV now.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Button("Cancel") { viewModel.cancelDeviceVerify() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
             case .captured(let id):
-                Label("Traffic captured. JoesProxy is intercepting your Apple TV.", systemImage: "checkmark.circle.fill")
+                Label("A request from a device came through JoesProxy.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let ip = viewModel.deviceVerifyClientAddress {
-                    let display = viewModel.deviceVerifyHostname.map { "\($0) (\(ip))" } ?? ip
-                    Text(display)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                if let address = viewModel.deviceVerifyClientAddress {
+                    Text("From \(viewModel.deviceVerifyHostname.map { "\($0) (\(address))" } ?? address)")
+                        .font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled)
                 }
-                HStack(spacing: 8) {
-                    Button("View Session") {
+                HStack {
+                    Button("Show Request") {
                         viewModel.selectSessionFromUser(id)
                         isPresented = false
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    Button("Watch Again") { viewModel.startDeviceVerify() }
+                    Button("Check Again") { viewModel.startDeviceVerify() }
                         .buttonStyle(.link)
-                        .controlSize(.small)
                 }
-
             case .noTrafficDetected:
-                Label("No traffic seen in 60 seconds.", systemImage: "exclamationmark.triangle.fill")
+                Label("No request from the Apple TV in 60 seconds.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
-                Text(HelpDocumentation.text("setup-tvos", section: "p4"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                SetupNote(text: "Check the address in step 2. See Troubleshooting below.")
                 Button("Try Again") { viewModel.startDeviceVerify() }
                     .buttonStyle(.borderedProminent)
             }
         }
     }
 
-    // MARK: - Collapsible sections
-
-    private var limitationsContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            bulletItem("Requires a supervised Apple TV and the Apple Configurator app on the supervising Mac.")
-            bulletItem("The supervision identity is tied to one Mac \u{2014} the profile must be pushed from the Mac that originally supervised the device.")
-            bulletItem("Many streaming apps (Netflix, Disney+, Prime Video) use certificate pinning and will not appear in JoesProxy.")
-            bulletItem("Apple\u{2019}s own apps may bypass the proxy or use pinning.")
-        }
-        .padding(.top, 4)
-    }
+    // MARK: - Troubleshooting
 
     private var troubleshootingContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            troubleshootingRow(
-                "Profile won\u{2019}t appear in Configurator",
-                "You must be on the Mac that supervised this Apple TV. Open Apple Configurator on that Mac, select the device, and check that it shows as supervised."
-            )
-            troubleshootingRow(
-                "Certificate shows \u{201c}Not Trusted\u{201d} after install",
-                "Go to Settings \u{2192} General \u{2192} About \u{2192} Certificate Trust Settings. Tap JoesProxy Root CA \u{2192} Continue."
-            )
-            troubleshootingRow(
-                "No traffic appears after trusting",
-                "Confirm the proxy is running (green dot, left panel). Reboot the Apple TV after profile install if traffic still doesn\u{2019}t flow."
-            )
-            troubleshootingRow(
-                "App traffic not visible",
-                "The app likely uses certificate pinning. No workaround \u{2014} pinned apps bypass the proxy entirely."
-            )
-            Button("Troubleshoot missing HTTPS bodies or pinned traffic") {
-                openHelpTopic(.trafficStates)
-            }
-            .buttonStyle(.link)
+            troubleshootingRow("Configurator won't add the profile",
+                               "Use the Mac that supervises this Apple TV. Configurator must show the device as supervised.")
+            troubleshootingRow("HTTPS fails or the certificate shows Not Trusted",
+                               "Full trust is still off. Repeat step 3.")
+            troubleshootingRow("No traffic",
+                               "Check that the proxy is running and the Apple TV is on the same network. Allow JoesProxy in the macOS firewall. Restart the Apple TV after installing the profile.")
+            troubleshootingRow("Some apps never appear",
+                               "Many streaming apps and some Apple apps pin certificates or skip the proxy. They can't be inspected.")
+            Button("More help with missing traffic") { openHelpTopic(.trafficStates) }
+                .buttonStyle(.link)
         }
-        .padding(.top, 4)
-    }
-
-    // MARK: - Bottom Status Bar
-
-    private var statusBar: some View {
-        HStack(spacing: 16) {
-            statusDot("Proxy", status: proxyPrerequisiteStatus)
-            statusDot("Certificate", status: certificatePrerequisiteStatus)
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .background(.bar)
-    }
-
-    // MARK: - Prerequisite state
-
-    private var proxyIsRunning: Bool {
-        if case .running = viewModel.proxyState { return true }
-        return false
-    }
-
-    private var proxyPrerequisiteStatus: WalkthroughStepStatus {
-        switch viewModel.proxyState {
-        case .running: return .done("Running")
-        case .starting, .stopping: return .inProgress("Working\u{2026}")
-        case .stopped, .failed: return .attention("Not running")
-        }
-    }
-
-    private var certificatePrerequisiteStatus: WalkthroughStepStatus {
-        switch viewModel.certificateWorkflowState {
-        case .ready: return .done("Ready")
-        case .installedTrustRequired, .notSetUp, .needsCleanup: return .attention("Needs setup")
-        }
-    }
-
-    private var certificateActionTitle: String? {
-        viewModel.certificateWorkflowState == .ready ? nil : "HTTPS Setup"
-    }
-
-    private func normalizedHost(_ host: String) -> String {
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
-    }
-
-    // MARK: - Reusable row builders
-
-    private func statusPill(_ label: String, status: WalkthroughStepStatus, actionTitle: String?, action: (() -> Void)?) -> some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(statusDotColor(status))
-                .frame(width: 7, height: 7)
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-            }
-        }
-    }
-
-    private func statusDot(_ label: String, status: WalkthroughStepStatus) -> some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(statusDotColor(status))
-                .frame(width: 7, height: 7)
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func statusDotColor(_ status: WalkthroughStepStatus) -> Color {
-        switch status {
-        case .done:       return .green
-        case .attention:  return .orange
-        case .inProgress: return .blue
-        case .todo, .manual: return Color.secondary.opacity(0.35)
-        }
-    }
-
-    private func instructionStep(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("\(number).")
-                .fontWeight(.medium)
-                .frame(width: 20, alignment: .trailing)
-            Text(text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func bulletItem(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("\u{2022}")
-            Text(text).frame(maxWidth: .infinity, alignment: .leading)
-        }
+        .padding(.top, 6)
     }
 
     private func troubleshootingRow(_ issue: String, _ resolution: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(issue).fontWeight(.medium)
             Text(resolution)
-                .font(.subheadline)
+                .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Shared pieces
+
+    private func readinessLine(_ text: String, ok: Bool) -> some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle")
+                .foregroundStyle(ok ? .green : .orange)
+        }
+    }
+
+    /// The button that records a step the app cannot observe. Once confirmed it offers undo, and
+    /// once stale it asks the user to confirm again.
+    @ViewBuilder
+    private func confirmationButton(_ id: DeviceSetupConfirmationID,
+                                    context: DeviceSetupConfirmationContext,
+                                    title: String,
+                                    afterConfirm: (() -> Void)? = nil) -> some View {
+        switch confirmations.state(id, context: context) {
+        case .notConfirmed:
+            Button(title) {
+                confirmations.confirm(id, context: context)
+                afterConfirm?()
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("confirm.\(id.rawValue)")
+        case .confirmed:
+            Button("Mark as not done") { confirmations.clear(id) }
+                .buttonStyle(.link)
+                .accessibilityIdentifier("unconfirm.\(id.rawValue)")
+        case .stale:
+            SetupNote(text: "JoesProxy has a new certificate since you did this. Repeat it on the Apple TV, then confirm again.",
+                      systemImage: "arrow.clockwise.circle")
+            Button(title) {
+                confirmations.confirm(id, context: context)
+                afterConfirm?()
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("confirm.\(id.rawValue)")
+        }
     }
 
     private func openHelpTopic(_ topic: MainWindowHelpTopic) {
@@ -512,22 +372,25 @@ struct TVOSSetupWalkthroughView: View {
         panel.allowedContentTypes = [UTType(filenameExtension: "mobileconfig") ?? .data]
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = "JoesProxy-AppleTV.mobileconfig"
-        panel.title = "Export Apple TV Managed Proxy Profile"
-        panel.message = "Install this profile on the supervised Apple TV via Apple Configurator."
+        panel.title = "Save Apple TV Proxy Profile"
+        panel.message = "Install this profile on the supervised Apple TV with Apple Configurator."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let host = proxyHostOverride.trimmingCharacters(in: .whitespaces)
+            let host = trimmedProxyHost
             try viewModel.exportTVOSManagedProfile(to: url, host: host.isEmpty ? nil : host)
-            managedExportAlert = ExportAlertContext(
-                title: "Profile Exported",
-                message: "Saved \(url.lastPathComponent). In Apple Configurator, select the Apple TV, then Add \u{2192} Profiles \u{2192} choose this file."
+            profileSaved = true
+            exportAlert = ExportAlertContext(
+                title: "Profile Saved",
+                message: "Saved \(url.lastPathComponent). In Apple Configurator, select the Apple TV, then choose Add > Profiles and pick this file."
             )
         } catch {
-            managedExportAlert = ExportAlertContext(title: "Export Failed", message: error.localizedDescription)
+            exportAlert = ExportAlertContext(title: "Save Failed", message: error.localizedDescription)
         }
     }
 }
 
 #Preview {
-    TVOSSetupWalkthroughView(isPresented: .constant(true), viewModel: AppCoordinator().viewModel)
+    let coordinator = AppCoordinator()
+    return TVOSSetupWalkthroughView(isPresented: .constant(true), viewModel: coordinator.viewModel,
+                                    confirmations: coordinator.deviceSetupConfirmations)
 }

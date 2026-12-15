@@ -1586,8 +1586,8 @@ final class ProxyViewModelTests: XCTestCase {
 
         presentationState.presentInitialGuidedSetupIfNeeded()
 
-        XCTAssertTrue(presentationState.isFirstRunPathChoicePresented)
-        XCTAssertNil(presentationState.guidedSetupContext)
+        XCTAssertFalse(presentationState.isFirstRunPathChoicePresented)
+        XCTAssertEqual(presentationState.guidedSetupContext?.section, .certificate)
         XCTAssertFalse(configuration.hasCompletedInitialGuidedSetupPresentation)
         XCTAssertEqual(configuration.onboardingProgressRecord.lifecycle, .notStarted)
 
@@ -1675,7 +1675,7 @@ final class ProxyViewModelTests: XCTestCase {
             "Proxy listener",
             "Traffic captured",
             "HTTPS inspection verified",
-            "Device traffic detected"
+            "Captured traffic available"
         ])
         XCTAssertEqual(items.map(\.state), [.complete, .complete, .complete, .complete, .complete])
         XCTAssertNil(viewModel.guidedSetupNextActionItem)

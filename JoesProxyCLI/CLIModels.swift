@@ -2,7 +2,7 @@ import Foundation
 
 enum CLIRuntimeIdentity {
     /// Kept equal to `MCPCapabilitiesRevision.current`; an app-target test prevents drift.
-    static let capabilitiesRevision = 33
+    static let capabilitiesRevision = 36
 
     static func expectation(bundle: Bundle = .main) -> [String: Any] {
         let marketingVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -65,7 +65,7 @@ struct CLIInvocation {
 
         let valueOptions: Set<String> = [
             "literal",
-            "dataset", "field-pointer", "order", "handle", "snapshot-revision", "request-key", "kind", "ttl-seconds", "record-index", "record-indices",
+            "dataset", "field-pointer", "order", "percentiles", "bucket-seconds", "handle", "snapshot-revision", "request-key", "kind", "ttl-seconds", "record-index", "record-indices",
             "baseline-handle", "baseline-revision", "baseline-record", "candidate-handle", "candidate-revision", "candidate-record",
             "receipt-output", "receipt-workflow", "receipt-version", "receipt-environment", "baseline-receipt", "candidate-receipt",
             "expected-revision", "scope", "recovery-id",
@@ -107,7 +107,7 @@ struct CLIInvocation {
             "query", "target-url", "collection-keypath", "bound-asset-kind", "custom-asset-url",
             "client-scope", "position", "plan-id",
             "since-marker", "rule", "field",
-            "status-class", "min-duration-ms", "deduplicate-by",
+            "status-class", "min-duration-ms", "deduplicate-by", "row-format", "result-handle", "finding-limit",
             "where-pointer", "where-op", "where-value", "operations-json",
             "field-pointers", "row-limit", "ignore-pointers",
             "remote-host", "remote-port", "remote-scheme", "remote-path",
@@ -122,7 +122,7 @@ struct CLIInvocation {
             "evidence-matches", "error-detected", "client-crashed", "no-preserve-urls",
             "no-preserve-ids", "integrations",
             "has-override-hit", "no-override-hit", "body-available", "no-body-available",
-            "include-auth-chain", "include-value-diff", "auth-chain",
+            "include-auth-chain", "include-value-diff", "auth-chain", "retain-result", "include-timeline",
             "allow-loopback", "preserve-host"
         ]
 
@@ -662,7 +662,8 @@ enum CLIError: Error {
     case authenticationFailed(String)
     case approvalRequired(requestID: String?, message: String)
     case policyDenied(String)
-    case rateLimited(String)
+    /// `retryAfterSeconds` is the server-reported interval (HTTP `Retry-After` or structured details), when given.
+    case rateLimited(String, retryAfterSeconds: Int? = nil)
     case timedOut(String)
     case staleSession(String)
     /// A proposal, preview, or revision reference is stale, consumed, or no longer exists — a
@@ -696,7 +697,7 @@ enum CLIError: Error {
             return "\(reason): \(recovery)"
         case .invalidArguments(let message), .serverUnavailable(let message),
              .authenticationFailed(let message), .policyDenied(let message),
-             .rateLimited(let message),
+             .rateLimited(let message, _),
              .timedOut(let message), .staleSession(let message),
              .staleProposal(let message),
              .malformedResponse(let message), .internalFailure(let message):

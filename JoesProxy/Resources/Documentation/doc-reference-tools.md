@@ -4,6 +4,13 @@
 
 Generated from MCPCapabilitiesManifestBuilder.productionTools. This is an installed reference, not a grant or running availability claim. Use tools/list for exact input schemas and runtime_status for readiness. Mutation, replay and host profiling need their existing permissions.
 
+Conditional reads: `capture_status`, `runtime_status`, `setup_readiness`, `operation_status`,
+`approval_status`, `approvals_list`, `client_cleanup_status`, `session_summary`, `media_summary`,
+`media_readiness` and `agent_toolset_status` return `resultDigest`. Send it back as
+`ifResultDigest` with the same arguments; while the answer is the same the result is only
+`{unchanged: true, resultDigest}`. Digests are bound to the tool, its arguments, the client and the
+policy revision.
+
 Analysis discovery: `tools/list` exposes `_meta.joesproxy.analysis` for response evidence briefs,
 comparison briefs, run briefs and visual asset inspection. The same `analysis` object appears in
 the capabilities manifest and exported guide: inputKind, method, limits, availability, coverage,
@@ -16,13 +23,13 @@ only through the local selection/review flow described below, independently of l
 
 ### Local calculations and reviewed saved sources
 
-Revision 2026-11-06, capabilities revision 26. Discover running availability before using these tools;
+Discover running availability before using these tools;
 checkout documentation does not update an already installed app.
 
 - `capture_calculate`: explicit `sessionIDs`, `dataset` (`responseJSON` for one session or
   `sessionMetadata`), `selectionPointer`, and typed `operation` (or `operations` array of 1–4 operations, each with optional structured `where` predicate). Requires existing sensitive-read
   authority. For example, group selected session metadata by `/statusCode`, or count missing `/imageURL`
-  fields in a complete JSON response array using `fieldStats`. No automatic current-window selection.
+  fields in a complete JSON response array using `fieldStats`. For sessionMetadata or llmExchanges use explicit IDs, an eligible bounded time filter or a retained result handle. A stale handle requires a fresh search. Never silently change the selected population.
 - `artifact_source_register`: `requestKey` UUID, `kind`, explicit `scopes` including `metadata-v1`,
   optional `ttlSeconds` (60–3600, default 1800). The local user selects a file, reviews the private
   snapshot, and chooses **Share snapshot**. Retry identical arguments after approval. No path argument.
@@ -70,13 +77,21 @@ of silently presenting a missing companion list as a complete search.
 
 ## capture_calculate {#capture-calculate}
 
+Exact aggregates over a time window in one call: status histogram, time buckets, duration or size summary. Filter needs startedAfter and startedBefore.
+
+Filtered operations: `rowCount`; `groupCount` on `/statusCode`; `groupCount` on `/startedAtBucket` with `bucketSeconds` (1–3600, at most 500 buckets, UTC-aligned) returning dense `timeBuckets.counts` with `firstBucketStart` and `emptyBuckets`; and `numericSummary` on `/durationMs` (needs duration disclosure) or `/responseBytes` (needs safe-header disclosure, the class that shows Content-Length). `numericSummary` accepts `percentiles`, a subset of 50, 90, 95 and 99, returning exact nearest-rank values. A `where` predicate on `/statusCode` works with every form, for example 5xx counts per bucket. Instead of `filter`, `resultHandle` from `sessions_search` aggregates exactly that retained set; its window for time buckets is the set's first and last start times.
+
 For counts by HTTP status (status histogram), aggregate retained requests in one call. Use filter with inclusive startedAfter and startedBefore, dataset=sessionMetadata, selectionPointer=empty string, and operation {kind: groupCount, fieldPointer: /statusCode}. Missing status is a group. Check group omissions and capture coverage. Also supports filtered rowCount or explicit session IDs. Domain and path filters use disclosed text. Filtered metadata uses search permissions and reports its snapshot revision. Explicit session IDs require sensitive-read approval.
+
+LLM requests: with `filter` or `resultHandle`, `dataset: llmExchanges` gives one row per captured provider request (Anthropic Messages, OpenAI Chat Completions and Responses, Gemini generateContent), recognized by request path. Measured fields: `/requestBytes`, `/responseBytes`, `/toolDefinitionBytes` and `/toolDefinitionCount` (the request's tool list), `/toolResultBytes` and `/toolResultCount` (tool results sent back in the request), `/toolCallCount` (calls in the response), `/provider`, `/model` and `/stopReason`. Byte fields are the captured wire sizes. Copied fields: `/reportedInputTokens`, `/reportedCachedInputTokens`, `/reportedCacheWriteTokens`, `/reportedOutputTokens` and `/reportedReasoningTokens`, exactly as the provider's usage report gave them and not verified. Providers count cached input differently, so compare token fields within one provider. A field is missing, never zero, when a body was truncated, absent or unreadable. Operations: `rowCount`, `groupCount` on any field or `/startedAtBucket`, `numericSummary` on numeric fields, and `where` on any field. Needs body-read approval.
 
 Supply exactly one of `sessionIDs` or `filter`. The filter requires `startedAfter` and `startedBefore` and accepts `method`, `domain`, and `path`. Use `dataset: sessionMetadata` and an empty `selectionPointer`. Counts cover retained matches. `rowsInOmittedGroups` accounts for rows outside the displayed groups. Missing status is a group when present. A scan above 50,000 retained sessions returns unavailable. Clearing history invalidates an in-flight scan.
 
 Capability category: sessionSearch.
 
 ## artifact_source_register {#artifact-source-register}
+
+Ask the local user to select and share one immutable temporary source file. No remote paths; retry the same request key after approval.
 
 Request local file selection and review of one immutable temporary source. No remote path input. The local user selects and shares; retry the same request key after approval.
 
@@ -101,6 +116,10 @@ Release an owned source copy without editing its original. Cleanup remains avail
 Capability category: artifactSourceRelease.
 
 ## artifact_calculate {#artifact-calculate}
+
+Exact typed calculations over one approved saved source. Requires calculations-v1 consent and shareable policy; no arbitrary code or file writes.
+
+`numericSummary` accepts optional `percentiles` (subset of 50, 90, 95, 99) for exact nearest-rank values.
 
 Run six typed calculations over one approved saved source. Requires calculations-v1 consent and current shareable policy. Complete-domain exact results, bounded group output; no arbitrary code, approximate counts or file writes.
 
@@ -173,15 +192,27 @@ Select a compact tools/list catalog. Discovery only; policy-permitted tools rema
 
 Capability category: agentResource.
 
+## tool_find {#tool-find}
+
+Find permitted tools by keyword, including tools outside the current toolset. Returns names and one-line descriptions; schemas come from tools/list.
+
+Supply `query` (1–200 characters of keywords), optional `toolset` to search one catalog, and `limit` (1–10, default 5). Every keyword must appear in a tool's name or description. Name matches rank above description matches, and ties order by name, so the same query always returns the same list. Only tools the client's policy permits are returned. Each item gives `name`, `description`, `capability`, `toolsets` and `inCurrentToolset`. A tool outside the current toolset is still callable when permitted; call it directly instead of switching toolsets. `tool_find` returns no input schemas and is not available through `read_batch`.
+
+Capability category: agentResource.
+
 ## sessions_list {#sessions-list}
 
 List individual capture sessions in pages, minimal by default. For counts by status within a time window, use capture_calculate.
+
+`rowFormat: "table"` returns `columns` (field names once, `id` first) and `rows` (one value array per session, `null` where a field is absent) instead of `items`. The sessions and disclosed fields are the same. A cursor keeps the row format it was issued with.
 
 Capability category: sessionList.
 
 ## sessions_search {#sessions-search}
 
 Find individual matching requests in pages. For totals or a status histogram over a time window, use capture_calculate.
+
+`rowFormat: "table"` works as in `sessions_list`. `retainResult: true` freezes every match, not just the page, and returns `resultHandle` with `id`, `matchCount` and `expiresInSeconds`. Pass `resultHandle` to `sessions_search` to search only that set (other filters narrow it), or to `capture_calculate` instead of `filter` to aggregate exactly that set. Later traffic is not added. A handle belongs to the client that made it, lasts 15 minutes, and ends early if the capture is cleared or access changes; at most 8 per client. It uses search permission and grants nothing more.
 
 Capability category: sessionSearch.
 
@@ -229,11 +260,15 @@ Capability category: captureResource.
 
 ## session_summary {#session-summary}
 
+One session's summary: body availability, transport diagnostics and read-only recovery checks under disclosure policy. Never authorizes replay.
+
 Summary for one session ID, including body availability and bounded transportDiagnostic reasons, read-only recovery checks and verification under existing disclosure policy. Missing bodies do not establish device profile or trust failure. Guidance never authorizes replay or routing changes.
 
 Capability category: sessionSummary.
 
 ## response_evidence_brief {#response-evidence-brief}
+
+Counts and field types for one retained JSON response or pointer, with coverage and digest. Body-read approval required; no inference or refetch.
 
 Deterministic counts and immediate field types/null/missing counts for one complete retained JSON response or explicit pointer. Requires body-read approval. No scalar values, inference or automatic refetch. Coverage and source digest accompany results.
 
@@ -260,6 +295,8 @@ live locators, not immutable body references.
 Capability category: sessionSummary; sensitive analysis additionally requires bodyRead.
 
 ## investigation_compare_brief {#investigation-compare-brief}
+
+Compare baseline and candidate session sets: request alignment and JSON structure changes. Requires body-read approval; never claims outcomes.
 
 Compare explicit baseline and candidate session selections with bounded request alignment and observed JSON structure changes. Requires structural metadata and body-read approval. Missing sources and analysis limits remain incomplete; no target-outcome or cleanup claim.
 
@@ -294,6 +331,8 @@ Set or clear a local friendly alias for a discovered client IP address.
 Capability category: deviceAliasManage.
 
 ## sessions_export {#sessions-export}
+
+Export sessions as JSON, NDJSON or HAR; deliverFile writes a full-capture file. Headers and bodies need the same approval as session_summary.
 
 Bulk session export as JSON, NDJSON, or HAR. Use deliverFile for full-capture file delivery (CLI --output / GUI Export All parity). Headers/bodies require the same approval as session_summary.
 
@@ -397,17 +436,23 @@ Capability category: setupReadiness.
 
 ## https_rules_get {#https-rules-get}
 
+Inspect one HTTPS host's effective rule and revision. Optional recoveryID returns reconciliation evidence without applying anything.
+
 Inspect one HTTPS host's effective rule and revision; optional recoveryID returns owner-bound reconciliation evidence without applying anything. Rules cover subdomains/all clients; global TLS mode may override.
 
 Capability category: httpsRulesInspect.
 
 ## https_rules_restore {#https-rules-restore}
 
+Restore an owner-bound HTTPS recovery receipt after exact local approval. Needs host, recoveryID and expectedRevision; never retries requests.
+
 Restore an owner-bound HTTPS recovery receipt after separate exact local approval. Requires host, recoveryID, current expectedRevision and all-client scope. Conflicting settings block restore; never retries requests or changes existing connections.
 
 Capability category: httpsRulesManage.
 
 ## https_rules_set {#https-rules-set}
+
+Change a persistent HTTPS domain rule (tunnel, inspect, remove) after one-use local approval and revision check. Applies to new connections only.
 
 Change a persistent HTTPS domain rule after exact one-use local approval and revision check. Modes tunnel/inspect/remove; optional caller-chosen recoveryID records durable before/after settings for inspection and separately approved restore. Repeating an ID never reapplies. All clients, new connections only; TCP is not QUIC and bundle cleanup does not undo settings.
 
@@ -426,6 +471,8 @@ Read current body capture limits, admission pressure, and safe next actions with
 Capability category: captureResource.
 
 ## capture_resume {#capture-resume}
+
+Resume a stopped proxy after runtime approval. Does not change retention, TLS or routing, or grant body access. Read capture_status afterward.
 
 Resume a stopped proxy for future bounded capture after runtime approval. Does not force admission, alter retention/TLS/routing, recover old bodies, or grant body-read access. Read capture_status afterward.
 
@@ -469,6 +516,8 @@ Capability category: overrideInspect.
 
 ## capture_activity_since_marker {#capture-activity-since-marker}
 
+New request count and summaries since a marker, and whether an override rule was hit, without a diagnostic run.
+
 Ceremony-free evidence: new request count/summaries since a marker, and whether a given override rule has been hit since then — without the full diagnostic-run lifecycle.
 
 Capability category: overrideInspect.
@@ -486,6 +535,8 @@ Capture-only preview of a candidate live-response rewrite against already-captur
 Capability category: transformationPreview.
 
 ## preview_collection_mock {#preview-collection-mock}
+
+Preview a collection insert or replace against one captured response. No live effect; only a bounded owner-scoped cache.
 
 Capture-only preview of a candidate collection-shape mutation (insert/replace items) against one captured session's response; no live effect, nothing persisted beyond a bounded owner-scoped cache.
 
@@ -787,6 +838,8 @@ Capability category: hlsFixtureInspect.
 
 ## hls_fixture_window_preview {#hls-fixture-window-preview}
 
+Inspect VOD or live publication evidence: time-shift window, program time, live edge and retention boundaries. No HTTP client needed.
+
 Inspect exact VOD or live publication evidence, including bounded live-time-shifting window, program-time, live-edge, and retention boundaries — no HTTP client required.
 
 Capability category: hlsFixtureInspect.
@@ -931,6 +984,8 @@ Capability category: diagnosticRunInspect.
 
 ## diagnostic_run_brief {#diagnostic-run-brief}
 
+Summarize two closed windows in one owned run: bundle lifecycle, delivery counts and cleanup proof. Never infers target acceptance.
+
 Summarize two closed windows in one owned run with current bundle lifecycle, qualified delivery counts and historical cleanup proof. Target acceptance is never inferred.
 
 Revision 2026-11-05: requires `runID`, `baselineWindowID`, `modifiedWindowID` and both
@@ -966,6 +1021,8 @@ Capability category: diagnosticRunLifecycle.
 
 ## diagnostic_run_window_begin {#diagnostic-run-window-begin}
 
+Begin a baseline (requires inactivity) or modified (requires activation) window for an owned run. Freezes matchers and client scope.
+
 Begin an explicit baseline or modified observation window for an owned run and reviewed bundle. Baseline requires inactivity; modified requires activation. Freezes matchers and client scope. Does not change effects.
 
 Capability category: diagnosticRunLifecycle.
@@ -977,6 +1034,8 @@ Freeze an owned explicit window. Pending observations remain pending; optional e
 Capability category: diagnosticRunLifecycle.
 
 ## effect_bundle_compare {#effect-bundle-compare}
+
+Compare closed baseline and modified windows for one owner, scope and revision. Metadata and coverage only; no body diff or causal claims.
 
 Compare explicit closed baseline and modified windows for the same owner, scope and revision. Bounded metadata and coverage qualifications, not body diffing, causal inference or playback proof.
 
@@ -1146,7 +1205,29 @@ Capability category: agenticGraphInspect.
 
 ## llm_stream_inspection {#llm-stream-inspection}
 
-Analyze captured LLM (SSE) streams for shape, timing (TTFT, tokens/sec, jitter), and canary-prompt leakage.
+Summarize captured LLM streams: delta counts, tool calls, provider-reported usage, canary leaks. Timing assumes 25 ms per chunk; it is not measured.
+
+`projection` defaults to `summary`: per stream, `deltaCount` (content and tool-call deltas, not tokens), tool names with `argumentsBytes`, `requestBytes`, `responseBytes`, `finishReason` and, when the response carried one, `reportedUsage` copied from the provider's usage report. `projection: "full"` adds every delta, the assembled text and tool-call arguments, and needs body-read approval. `totalTokens` is a deprecated alias of `deltaCount`. Timing fields come from an assumed 25 ms between chunks (`timingMethod`), not arrival times. For sizes and usage across many requests, use `capture_calculate` with `dataset: llmExchanges`.
+
+Capability category: llmStreamInspect.
+
+## llm_conversation_audit {#llm-conversation-audit}
+
+Rebuild captured LLM agent conversations and rank tool results, tool definitions and prompt changes by bytes resent. Needs body-read approval.
+
+Select requests with exactly one of `filter` (inclusive `startedAfter` and `startedBefore`, optional `method`, `domain`, `path`), `resultHandle` or `sessionIDs` (1–256). A request continues the latest earlier request whose message history is the longest prefix of its own; an identical history is a resend. Leading system and developer messages, `system`, `instructions` and `systemInstruction` count as the system prompt, not history.
+
+Findings, ranked by bytes (`findingLimit` 1–25, default 10):
+
+- `L1` heavy tool result: a result's bytes × the captured requests that sent it.
+- `L2` tool definition overhead: tool-list bytes across the conversation, their share of request bytes, and defined tools never called.
+- `L3` prefix change: tool definitions, tool order or the system prompt changed between consecutive turns, or reported cached input fell without such a change.
+- `L4` duplicate call: the same tool and arguments more than once, and whether results matched.
+- `L5` failed call: an error result (Anthropic `is_error`), and whether the tool was called again.
+- `L6` serial calls (`method: heuristic`): single-call turns in a row whose later arguments contain no value from the earlier result.
+- `L7` output pressure: length stop reasons, resends of an identical history, and reported reasoning share of reported output.
+
+`mcpEndpoints` covers MCP servers reached over HTTP in the same selection: `tools/list` bytes and largest definitions, and `tools/call` response bytes by tool. Endpoint labels need sanitized host and path disclosure. `includeTimeline: true` adds per-turn sizes for the largest conversation (at most 60 turns). Conversations report `startsMidConversation` when the first captured request already carried earlier turns. Bytes are measured; `reported*` totals are copied from provider usage reports. No prompt text, tool arguments or tool results are returned. Responses are capped at 32 KiB.
 
 Capability category: llmStreamInspect.
 
@@ -1416,6 +1497,8 @@ Capability category: diagnosticRunLifecycle.
 
 ## effect_bundle_prepare {#effect-bundle-prepare}
 
+Prepare an inactive immutable GET JSON fixture, optionally with image bookmarks, for one client address. Body-read approval; no fetch or activation.
+
 Prepare an inactive immutable GET JSON fixture with optional image file bookmarks, scoped to an explicit client address. Body-read approval required; no upstream fetch or activation. Image URLs are versioned by default.
 
 Capability category: bodyRead.
@@ -1428,11 +1511,15 @@ Capability category: overrideInspect.
 
 ## effect_bundle_retire_preparation {#effect-bundle-retire-preparation}
 
+Release an owned prepared handle and its cached bytes. Idempotent; does not delete or stop imported bundles or grant activation authority.
+
 Retire an owned process-local prepared handle and release its cached bytes. Idempotent; prevents old-key resurrection. Does not delete or stop imported bundles, cancel an import already in progress, or grant activation authority.
 
 Capability category: overrideInspect.
 
 ## effect_bundle_inspect {#effect-bundle-inspect}
+
+Inspect an owned revision or retained bundle: preflight, asset metadata, one delivery page and coverage. No body reads; delivery is not rendering.
 
 Inspect an owned revision or retained bundle with bounded joinedEvidence: historical preflight, reviewed asset metadata, one delivery page and capture-wide coverage. No body or asset-file reads for these subjects; file-backed inspection remains separate package validation. Delivery is not rendering confirmation.
 
@@ -1463,6 +1550,8 @@ Stop and deactivate an active effect bundle immediately.
 Capability category: disableRule.
 
 ## effect_bundle_advance {#effect-bundle-advance}
+
+Advance the next reviewed phase using activationID and expectedPhaseID from inspection. Stale retries fail; final phase stops the bundle.
 
 Advance the next reviewed phase using activationID and expectedPhaseID from owned inspection. Stale retries fail; expiry never extends. Admitted live collections retain their original phase; Stop invalidates unfinished mutations. Schema-6 HLS supports compatible prepared-media switching and explicit ENDLIST completion with retained segments. Inspect mediaPlan and supervision for limits and scope: HLS is not restricted by JSON client filters. Publication is not playback proof. Final-phase Advance stops the bundle. ISO-8601 UTC bindings retain the activation anchor; legacy live field rewrites remain unsupported in phases.
 

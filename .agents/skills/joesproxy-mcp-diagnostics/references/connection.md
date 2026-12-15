@@ -1,9 +1,16 @@
 ## Cold-start bootstrap
 
-From a **stopped app / cold client**, all of the following are required, in order, before anything
-in "Connect quick-check" below even matters — confirmed live end-to-end
-(`MCPAndCLIUserExperienceValidation.md`). Skipping straight to protocol mechanics on a cold start
-wastes turns rediscovering this sequence one error at a time.
+Manual setup works without enrollment. Follow Certificate → Proxy → Verify Capture →
+Devices → Agent/CLI → Ready. Choose HTTP only when inspection is unnecessary.
+Refresh status rereads evidence. Run the checks for a fresh request on this Mac.
+For another device, open its temporary test link there within five minutes, then refresh.
+Report skipped steps separately. A copied prompt does not enroll or authorize a client.
+For connected setup, use `runtime_status` and `setup_readiness` with the selected target.
+Read `setup`, `setup-ios`, `setup-tvos`, `setup-macos` or `setup-simulator` for help.
+
+From a **stopped app / cold client**, read `joesproxyctl setup guide --format markdown`
+offline. For live capture, check existing state and complete only the missing steps below.
+Reading installed documentation needs neither a running proxy nor client enrollment.
 
 1. **App, MCP, and the proxy are three separate things that must each be started.**
    `joesproxyctl app launch` starts the app and requests MCP start, but capturing/mutating traffic

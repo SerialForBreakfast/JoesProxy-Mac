@@ -8,18 +8,23 @@ description: >
   behind.
 compatibility: [claude-code, codex, cursor]
 metadata:
-  version: 1.9.1
+  version: 1.9.4
   source: JoesProxy built-in diagnostic prompt (joesproxy_diagnose)
 ---
 
 # JoesProxy MCP Diagnostics
 
-Revision: 2026-11-14. Diagnose HTTP/HTTPS and streaming-media behavior using JoesProxy's
+Revision: 2026-12-12. Diagnose HTTP/HTTPS and streaming-media behavior using JoesProxy's
 capture, inspection and controlled mutations. Start here; load only the reference relevant
 to the current task. For totals by HTTP status, start with capture_calculate. For individual examples, use sessions_search. This folder is portable: install the entire `joesproxy-mcp-diagnostics`
 directory, including `references/`, in your agent's skills directory. Do not copy SKILL.md alone.
 
 ## Connect and discover
+
+For first launch, read the offline setup guide with `joesproxyctl docs read --topic setup`.
+For an unfamiliar task, search `reference-tools` or `reference-cli` for exact syntax.
+Use `tool_find` to locate an MCP operation outside the current toolset. Check coverage
+before requesting more data. Stop when the evidence answers the question.
 
 1. Human: in MCP Management, start the server, enroll the agent, choose disclosure and export
    connection configuration. Keep credentials private. Agent: verify the running identity and

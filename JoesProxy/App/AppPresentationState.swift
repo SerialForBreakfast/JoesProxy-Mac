@@ -42,7 +42,7 @@ struct ReproPackagePresentationContext: Identifiable, Equatable, Sendable {
 }
 
 enum GuidedSetupSection: String, CaseIterable, Identifiable, Sendable {
-    case certificate, proxy, verifyCapture, devices, mcpCLI
+    case certificate, proxy, verifyCapture, devices, mcpCLI, ready
 
     var id: String { rawValue }
 
@@ -52,7 +52,8 @@ enum GuidedSetupSection: String, CaseIterable, Identifiable, Sendable {
         case .proxy: "Proxy"
         case .verifyCapture: "Verify Capture"
         case .devices: "Devices"
-        case .mcpCLI: "MCP/CLI"
+        case .mcpCLI: "Agent/CLI"
+        case .ready: "Ready"
         }
     }
 }
@@ -300,7 +301,30 @@ final class AppPresentationState: ObservableObject {
     /// Presentation itself does not write ``hasCompletedInitialGuidedSetupPresentation`` or
     /// ``OnboardingLifecycle/completed``.
     func presentInitialGuidedSetupIfNeeded() {
-        presentFirstRunPathChoiceIfNeeded()
+        guard guidedSetupContext == nil, !isFirstRunPathChoicePresented,
+              !configuration.hasCompletedInitialGuidedSetupPresentation else { return }
+        let record = configuration.onboardingProgressRecord
+        guard record.lifecycle == .notStarted || (record.lifecycle == .inProgress && record.setupSection != nil) else { return }
+        presentGuidedSetup(section: record.setupSection.flatMap(GuidedSetupSection.init(rawValue:)) ?? .certificate, mode: .firstRun)
+    }
+
+    func recordSetupPage(_ section: GuidedSetupSection) {
+        guard guidedSetupContext?.mode == .firstRun else { return }
+        var record = configuration.onboardingProgressRecord
+        if record.lifecycle == .notStarted { record.lifecycle = .inProgress }
+        record.setupSection = section.rawValue
+        configuration.onboardingProgressRecord = record
+        onboardingLifecycle = record.lifecycle
+    }
+
+    func leaveSetupForWorkspace() {
+        var record = configuration.onboardingProgressRecord
+        if record.lifecycle == .notStarted { record.lifecycle = .expertBypassInProgress }
+        record.setupSection = nil
+        configuration.onboardingProgressRecord = record
+        onboardingLifecycle = record.lifecycle
+        resumePathChoiceAfterSetup = false
+        dismissGuidedSetup()
     }
 
     /// Shows the non-wizard path-choice sheet for a fresh install.

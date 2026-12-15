@@ -346,6 +346,7 @@ struct JoesProxyApp: App {
                         selfValidationCoordinator: coordinator.selfValidationCoordinator,
                         sessionStartCoordinator: coordinator.sessionStartCoordinator,
                         compactModeController: compactModeController,
+                        deviceSetupConfirmations: coordinator.deviceSetupConfirmations,
                         uploadSpoolService: coordinator.uploadSpoolService
                     )
                     .environmentObject(presentationState)
@@ -1218,7 +1219,7 @@ struct JoesProxyApp: App {
         let section = configuration.guidedSetupSection ?? .certificate
         switch mode {
         case .firstRun:
-            presentationState.presentFirstRunPathChoiceIfNeeded()
+            presentationState.presentInitialGuidedSetupIfNeeded()
         case .replay:
             presentationState.presentGuidedSetup(section: section, mode: .replay)
         case .repair:

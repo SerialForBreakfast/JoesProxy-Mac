@@ -2,7 +2,7 @@
 
 ## Network Throttling & No Caching 1 {#p1}
 
-Paces proxied HTTP and HTTPS bytes with editable bandwidth and latency presets. It does not simulate packet loss, and it does not affect tunneled opaque TLS or non-HTTP(S) traffic.
+Paces HTTP, inspected HTTPS and tunneled HTTPS bytes with editable bandwidth and latency presets. It does not simulate packet loss, and it does not affect traffic that bypasses JoesProxy.
 
 ## Network Throttling & No Caching 2 {#p2}
 

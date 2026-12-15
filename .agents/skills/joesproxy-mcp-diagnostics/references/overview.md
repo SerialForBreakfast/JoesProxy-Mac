@@ -14,7 +14,7 @@ enum as available or assuming that an automation label authorizes broader data a
 
 ## Start here: connect, discover, route
 
-Documentation revision: 2026-10-29. JoesProxy is a native HTTP/HTTPS debugging proxy with
+Documentation revision: 2026-12-12. JoesProxy is a native HTTP/HTTPS debugging proxy with
 streaming-media testing; AI control is optional. This opening router is the entry point.
 Read detailed sections only for the current task, not the entire feature reference on every turn.
 

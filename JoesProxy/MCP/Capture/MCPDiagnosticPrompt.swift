@@ -21,7 +21,7 @@ enum MCPDiagnosticPrompt {
 
     ## Start here: connect, discover, route
 
-    Documentation revision: 2026-10-29. JoesProxy is a native HTTP/HTTPS debugging proxy with
+    Documentation revision: 2026-12-12. JoesProxy is a native HTTP/HTTPS debugging proxy with
     streaming-media testing; AI control is optional. This opening router is the entry point.
     Read detailed sections only for the current task, not the entire feature reference on every turn.
 
@@ -251,7 +251,7 @@ enum MCPDiagnosticPrompt {
 
     ## Capability coverage and release scope
 
-    Documentation review: 2026-10-29 (source guidance after the 1.8.2 candidate; re-export from the installed build).
+    Documentation review: 2026-12-12. Re-export from the installed build after upgrading.
     The installed app and its exported manifest are authoritative;
     repository changes are not proof that the running build contains them. Re-export the skill after
     upgrading. Keep metadata.version tied to the app version, not the documentation review date.
@@ -430,10 +430,17 @@ enum MCPDiagnosticPrompt {
 
     ## Cold-start bootstrap
 
-    From a **stopped app / cold client**, all of the following are required, in order, before anything
-    in "Connect quick-check" below even matters — confirmed live end-to-end
-    (`MCPAndCLIUserExperienceValidation.md`). Skipping straight to protocol mechanics on a cold start
-    wastes turns rediscovering this sequence one error at a time.
+    Manual setup works without enrollment. Follow Certificate → Proxy → Verify Capture →
+    Devices → Agent/CLI → Ready. Choose HTTP only when inspection is unnecessary.
+    Refresh status rereads evidence. Run the checks for a fresh request on this Mac.
+    For another device, open its temporary test link there within five minutes, then refresh.
+    Report skipped steps separately. A copied prompt does not enroll or authorize a client.
+    For connected setup, use `runtime_status` and `setup_readiness` with the selected target.
+    Read `setup`, `setup-ios`, `setup-tvos`, `setup-macos` or `setup-simulator` for help.
+
+    From a **stopped app / cold client**, read `joesproxyctl setup guide --format markdown`
+    offline. For live capture, check existing state and complete only the missing steps below.
+    Reading installed documentation needs neither a running proxy nor client enrollment.
 
     1. **App, MCP, and the proxy are three separate things that must each be started.**
        `joesproxyctl app launch` starts the app and requests MCP start, but capturing/mutating traffic
@@ -725,6 +732,19 @@ enum MCPDiagnosticPrompt {
 
     ## Bundled JoesProxy CLI
 
+    Use `joesproxyctl help` for installed syntax. Read `joesproxyctl docs read --topic reference-cli`
+    for all command forms or `joesproxyctl docs read --topic reference-tools` for the MCP index.
+    Use `joesproxyctl docs search --query "result handle"` to narrow the answer first.
+    MCP and CLI have different entry points. Never infer a command from a tool name.
+
+    - Check connectivity with `joesproxyctl doctor --json`. A stored login does not prove connectivity.
+    - For examples use `joesproxyctl sessions search --status-code 503 --row-format table --retain-result`.
+      Read the returned columns. Pass the handle ID to `joesproxyctl capture calculate --result-handle <id> --dataset sessionMetadata --operation rowCount`.
+      After eviction or a stale handle, repeat the original search and disclose the new coverage.
+    - For approved captured conversations use `joesproxyctl llm audit --result-handle <id> --finding-limit 5`
+      on a relevant search. Report repeated bytes and gaps. A repeated representation alone cannot establish wasted work.
+    - Use `joesproxyctl toolset status` to check discovery. Change it only when needed with `joesproxyctl toolset select --name capture`.
+
     `joesproxyctl` is bundled at `JoesProxy.app/Contents/MacOS/joesproxyctl` for deterministic shell
     automation and compact machine-readable evidence. Enroll it as a separate **JoesProxy CLI** client
     in MCP Management, run `joesproxyctl auth login`, and paste the one-time credential at the hidden
@@ -813,11 +833,18 @@ enum MCPDiagnosticPrompt {
       and provider usage remain unknown; failures/retries count and bytes never imply tokens.
 
     - **Compact discovery:** start routine triage with `agent_toolset_select` set to `core`
-      (CLI `toolset select core`), then select the task-specific catalog when needed. Preserve
+      (CLI `toolset select --name core`), then select the task-specific catalog when needed. Preserve
       existing client preferences; use `all` for coverage audits. Discovery does not change authority.
-    - **Find examples:** use `sessions_search` for status, duration, body availability or override-hit filters. Endpoint groups summarize the matched query. Request auth-chain evidence only for credential continuity.
+    - **Find a tool:** call `tool_find` with keywords before switching toolsets. It returns permitted tools from every catalog; call a listed tool directly.
+    - **Find examples:** use `sessions_search` for status, duration, body availability or override-hit filters. Endpoint groups summarize the matched query, including duration p50/p95/p99 when duration is disclosed. Request auth-chain evidence only for credential continuity.
     - **Review a rule after a marker:** use `capture_activity_since_marker` with the rule ID and marker or sequence. Near misses describe predicate mismatches. Verify delivery against recorded evidence.
     - **Count across a time window:** use `capture_calculate` with `filter.startedAfter` and `filter.startedBefore`, dataset `sessionMetadata`, empty selectionPointer, and one rowCount or groupCount on /statusCode. CLI: `capture calculate --started-after <ISO8601> --started-before <ISO8601> --dataset sessionMetadata --operation groupCount --field-pointer /statusCode`. Treat missing status as a group. Check omittedGroups and capture coverage before reporting an exact histogram. Request a matching session only when the caller needs an example.
+    - **Trends and latency over a window:** in the same filtered `capture_calculate`, use groupCount on /startedAtBucket with bucketSeconds (at most 500 buckets) for counts over time, or numericSummary on /durationMs or /responseBytes with percentiles [50, 95, 99]. Add a where on /statusCode for errors over time. CLI: `--bucket-seconds 60` or `--percentiles 50,95,99`.
+    - **Long lists:** pass `rowFormat: "table"` to `sessions_list` or `sessions_search` to get field names once and one value array per session.
+    - **Poll without re-reading:** for supported MCP reads, return `resultDigest` as `ifResultDigest` on the same query. An unchanged answer contains `unchanged: true` and `resultDigest`. Keep the previous answer. If it is missing, read again without the digest.
+    - **Work on a found set:** `sessions_search` with `retainResult: true` returns `resultHandle`. Pass it to `capture_calculate` instead of `filter`, or back to `sessions_search` with more filters, instead of re-sending session IDs.
+    - **LLM request sizes and usage:** `capture_calculate` with `dataset: llmExchanges` and a time window measures captured provider requests: tool-definition and tool-result bytes, tool calls, and token counts copied from the provider (`reported*`, not verified; compare within one provider). Needs body-read approval. `llm_stream_inspection` returns a summary unless you ask for `projection: "full"`.
+    - **Expensive LLM tool calls:** `llm_conversation_audit` with a time window rebuilds agent conversations from captured provider requests and ranks tool results resent on later turns, tool definitions and prompt changes by bytes. One call replaces reading every request body. Needs body-read approval.
     - **Local calculations:** use `capture_calculate` (CLI `capture calculate`) for explicit live
       session IDs: group allowed session metadata or calculate one complete JSON response at an
       explicit pointer. Six operations: rowCount, fieldStats, distinctCount, numericSummary,
@@ -1818,10 +1845,14 @@ enum MCPDiagnosticPrompt {
       until the graph has been stepped to completion.
 
     ### LLM streaming wire inspector
-    CLI: `joesproxyctl llm stream inspect` / `joesproxyctl llm stream fault propose`
-    - `llm_stream_inspection` — analyze captured SSE streams (supported provider formats) for
-      time-to-first-token, tokens/sec, inter-token jitter, and canary-prompt leakage. Sensitive-read
-      tier — stream content can carry the same secrets as any other response body.
+    CLI: `joesproxyctl llm stream inspect` / `joesproxyctl llm audit` / `joesproxyctl llm stream fault propose`
+    - `llm_stream_inspection` — summarize captured SSE streams (supported provider formats): delta
+      counts, tool calls, provider-reported usage and canary-prompt leakage. Timing fields assume 25 ms
+      per chunk; they are not measured. `projection: "full"` returns stream content and needs
+      body-read approval.
+    - `llm_conversation_audit` — rebuild agent conversations from captured provider requests and
+      rank tool results, tool definitions and prompt changes by bytes resent on later turns. Needs
+      body-read approval.
     - `propose_llm_stream_fault` — register a live fault-injection rule (delay, truncate, malform)
       against matching in-flight SSE traffic. This has a genuine live-traffic effect, unlike the
       hypothesis-DAG and concurrency/resilience planning tools below.

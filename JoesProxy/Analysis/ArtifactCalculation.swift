@@ -155,6 +155,10 @@ struct ArtifactCalculation: Sendable {
         let limit: Int
         let descending: Bool
         let predicate: Predicate?
+        /// Exact nearest-rank percentiles requested on `numericSummary`, ascending; nil when absent.
+        let percentiles: [Int]?
+
+        static let supportedPercentiles: Set<Int> = [50, 90, 95, 99]
 
         init(selectionPointer: String, operation: [String: Any]) throws {
             guard let name = operation["kind"] as? String, let kind = Kind(rawValue: name) else {
@@ -164,6 +168,7 @@ struct ArtifactCalculation: Sendable {
             if kind != .rowCount { allowed.insert("fieldPointer") }
             if kind == .groupCount || kind == .topRows { allowed.insert("limit") }
             if kind == .topRows { allowed.insert("order") }
+            if kind == .numericSummary { allowed.insert("percentiles") }
             guard Set(operation.keys).isSubset(of: allowed) else { throw ArtifactAnalysisFailure.malformedRequest }
             let field: String
             if kind == .rowCount { field = "" }
@@ -188,6 +193,18 @@ struct ArtifactCalculation: Sendable {
                 self.predicate = try Predicate(rawWhere)
             } else {
                 self.predicate = nil
+            }
+            if let rawPercentiles = operation["percentiles"] {
+                guard let list = rawPercentiles as? [NSNumber], !list.isEmpty, list.count <= Self.supportedPercentiles.count,
+                      list.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue == Double($0.intValue) })
+                else { throw ArtifactAnalysisFailure.malformedRequest }
+                let values = list.map(\.intValue)
+                guard Set(values).count == values.count, Set(values).isSubset(of: Self.supportedPercentiles) else {
+                    throw ArtifactAnalysisFailure.malformedRequest
+                }
+                self.percentiles = values.sorted()
+            } else {
+                self.percentiles = nil
             }
             self.kind = kind
             self.selectionPointer = selectionPointer
@@ -215,6 +232,21 @@ struct ArtifactCalculation: Sendable {
         var decimal: String
         var exact: Bool
     }
+    /// One exact nearest-rank percentile: the value at rank ceil(percentile / 100 × count).
+    struct Percentile: Codable, Sendable, Equatable {
+        var percentile: Int
+        var value: String
+    }
+    /// Dense per-bucket counts over a time window. `counts[i]` covers
+    /// [firstBucketStart + i × bucketSeconds, firstBucketStart + (i + 1) × bucketSeconds).
+    struct TimeBuckets: Codable, Sendable, Equatable {
+        var bucketSeconds: Int
+        /// UTC ISO 8601 start of the first bucket, aligned to a multiple of bucketSeconds.
+        var firstBucketStart: String
+        var bucketCount: Int
+        var emptyBuckets: Int
+        var counts: [Int]
+    }
     struct Result: Codable, Sendable {
         var count: Int?
         var missing: Int?
@@ -225,6 +257,8 @@ struct ArtifactCalculation: Sendable {
         var min: String?
         var max: String?
         var mean: Mean?
+        var percentiles: [Percentile]?
+        var timeBuckets: TimeBuckets?
         var groups: [Group]?
         var totalGroups: Int?
         var omittedGroups: Int?
@@ -245,6 +279,8 @@ struct ArtifactCalculation: Sendable {
                 try container.encode(max, forKey: .max)
                 try container.encode(mean, forKey: .mean)
             }
+            try container.encodeIfPresent(percentiles, forKey: .percentiles)
+            try container.encodeIfPresent(timeBuckets, forKey: .timeBuckets)
             try container.encodeIfPresent(groups, forKey: .groups)
             try container.encodeIfPresent(totalGroups, forKey: .totalGroups)
             try container.encodeIfPresent(omittedGroups, forKey: .omittedGroups)
@@ -340,6 +376,8 @@ struct ArtifactCalculation: Sendable {
         var minimum: Int64?
         var maximum: Int64?
         var top: [(Int, Int64)] = []
+        var percentileValues: [Int64] = []
+        let collectPercentiles = query.kind == .numericSummary && query.percentiles != nil
 
         for (index, element) in source.enumerated() {
             if index % 256 == 0 {
@@ -384,6 +422,7 @@ struct ArtifactCalculation: Sendable {
             minimum = min(minimum ?? number, number)
             maximum = max(maximum ?? number, number)
             if query.kind == .numericSummary {
+                if collectPercentiles { percentileValues.append(number) }
                 if number >= 0 {
                     let addition = positive.addingReportingOverflow(number)
                     guard !addition.overflow else { throw ArtifactAnalysisFailure.numericOverflow }
@@ -445,6 +484,14 @@ struct ArtifactCalculation: Sendable {
                     denominator: numericCount, decimal: ArtifactDecimal(coefficient: quotient).text,
                     exact: remainder == 0)
             }
+            if let requested = query.percentiles {
+                percentileValues.sort()
+                result.percentiles = percentileValues.isEmpty ? [] : requested.map { percentile in
+                    let rank = (percentile * percentileValues.count + 99) / 100
+                    return Percentile(percentile: percentile,
+                                      value: ArtifactDecimal(coefficient: percentileValues[max(rank, 1) - 1]).text)
+                }
+            }
         case .topRows:
             result.rows = top.map { Row(rowIndex: $0.0, value: ArtifactDecimal(coefficient: $0.1).text) }
             result.eligibleRows = numericCount
@@ -452,6 +499,65 @@ struct ArtifactCalculation: Sendable {
         }
         report.result = result
         guard !Task.isCancelled else { throw ArtifactAnalysisFailure.cancelled }
+        guard ContinuousClock.now < deadline else { throw ArtifactAnalysisFailure.deadlineExceeded }
+        guard try JSONEncoder().encode(report).count <= 16_384 else { throw ArtifactAnalysisFailure.outputLimit }
+        return report
+    }
+
+    static let maximumTimeBuckets = 500
+
+    /// Number of aligned buckets that cover [start, end]; buckets start on UTC multiples of bucketSeconds.
+    static func timeBucketLayout(start: Date, end: Date, bucketSeconds: Int) -> (origin: Int64, count: Int)? {
+        guard bucketSeconds > 0, start <= end else { return nil }
+        let width = Int64(bucketSeconds)
+        let first = Int64(start.timeIntervalSince1970.rounded(.down))
+        let last = Int64(end.timeIntervalSince1970.rounded(.down))
+        let origin = first >= 0 ? first / width * width : ((first - width + 1) / width) * width
+        let count = (last - origin) / width + 1
+        guard count > 0, count <= Int64(Int.max) else { return nil }
+        return (origin, Int(count))
+    }
+
+    /// Counts matching items per aligned time bucket. `project` returns nil to exclude an item, else
+    /// its timestamp and the row a `where` predicate is evaluated against. Items outside the window
+    /// are excluded. Rows report every projected item; filteredRows reports predicate matches.
+    static func timeBuckets<Element>(source: [Element], query: Query, start: Date, end: Date, bucketSeconds: Int,
+                                     deadline: ContinuousClock.Instant,
+                                     project: (Element) throws -> (Date, ArtifactJSONValue)?) throws -> Report {
+        guard query.kind == .groupCount,
+              let layout = timeBucketLayout(start: start, end: end, bucketSeconds: bucketSeconds) else {
+            throw ArtifactAnalysisFailure.malformedRequest
+        }
+        guard layout.count <= maximumTimeBuckets else { throw ArtifactAnalysisFailure.outputLimit }
+        var counts = Array(repeating: 0, count: layout.count)
+        var report = Report(operation: .groupCount, selectionPointer: query.selectionPointer,
+                            fieldPointer: query.fieldPointer, rows: 0, result: Result())
+        var matched = 0
+        for (index, element) in source.enumerated() {
+            if index % 256 == 0 {
+                guard !Task.isCancelled else { throw ArtifactAnalysisFailure.cancelled }
+                guard ContinuousClock.now < deadline else { throw ArtifactAnalysisFailure.deadlineExceeded }
+            }
+            guard let (timestamp, row) = try project(element), timestamp >= start, timestamp <= end else { continue }
+            report.rows += 1
+            if let predicate = query.predicate { guard try predicate.matches(row) else { continue } }
+            let offset = Int64(timestamp.timeIntervalSince1970.rounded(.down)) - layout.origin
+            let bucket = Int(offset / Int64(bucketSeconds))
+            guard counts.indices.contains(bucket) else { continue }
+            counts[bucket] += 1
+            matched += 1
+        }
+        if query.predicate != nil { report.filteredRows = matched }
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        report.result.timeBuckets = TimeBuckets(
+            bucketSeconds: bucketSeconds,
+            firstBucketStart: formatter.string(from: Date(timeIntervalSince1970: TimeInterval(layout.origin))),
+            bucketCount: layout.count,
+            emptyBuckets: counts.lazy.filter { $0 == 0 }.count,
+            counts: counts
+        )
+        report.result.count = matched
         guard ContinuousClock.now < deadline else { throw ArtifactAnalysisFailure.deadlineExceeded }
         guard try JSONEncoder().encode(report).count <= 16_384 else { throw ArtifactAnalysisFailure.outputLimit }
         return report

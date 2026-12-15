@@ -1,8 +1,14 @@
 import Foundation
 
 enum SimilarItemTextUITestFixture {
+#if AGW4_AGENT_TARGET
+    private static let isGuidedMockAuthoring = false
+#else
+    private static var isGuidedMockAuthoring: Bool { UITestLaunchConfiguration.current?.fixture == .guidedMockAuthoring }
+#endif
+
     static func makeService(gate: LocalMockInferenceGate) -> LocalSimilarItemTextGenerator {
-        guard UITestLaunchConfiguration.current?.fixture == .guidedMockAuthoring,
+        guard isGuidedMockAuthoring,
               ProcessInfo.processInfo.arguments.contains("--ui-text-suggestions") else {
             return LocalSimilarItemTextGenerator(gate: gate)
         }

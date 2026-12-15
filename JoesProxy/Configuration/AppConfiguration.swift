@@ -631,7 +631,10 @@ final class UserDefaultsAppConfiguration: AppConfiguration {
             return record
         }
         set {
-            let normalizedRecord = OnboardingProgressRecord(lifecycle: newValue.lifecycle)
+            let normalizedRecord = OnboardingProgressRecord(
+                lifecycle: newValue.lifecycle,
+                setupSection: newValue.setupSection
+            )
             let data = try? JSONEncoder().encode(normalizedRecord)
             userDefaults.set(data, forKey: Keys.onboardingProgressData)
             notifyDidChange()

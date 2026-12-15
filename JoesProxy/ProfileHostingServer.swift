@@ -10,7 +10,9 @@
 //  - stop()       — cancels the listener, releases the port, clears serverURL
 //
 //  Endpoints:
-//  - GET /                    → HTML landing page with download links
+//  - GET /                    → HTML landing page with download links. Opened in a browser
+//                                other than Safari, it adds an "Open in Safari" button, since
+//                                only Safari installs a .mobileconfig.
 //  - GET /profile.mobileconfig → .mobileconfig trust profile (application/x-apple-aspen-config),
 //                                served with an explicit Content-Disposition filename so a
 //                                browser/OS that falls back to extension-based recognition (no
@@ -158,7 +160,7 @@ actor ProfileHostingServer {
         let requestText = String(data: requestData, encoding: .utf8) ?? ""
         let path = extractPath(from: requestText)
         logger.debug("Profile server: request path '\(path)'")
-        let response = buildResponse(for: path)
+        let response = buildResponse(for: path, requestText: requestText)
         await send(response, on: connection)
         connection.cancel()
     }
@@ -196,15 +198,173 @@ actor ProfileHostingServer {
 
     // MARK: - Response Building
 
-    private func buildResponse(for path: String) -> Data {
+    private func buildResponse(for path: String, requestText: String) -> Data {
         switch path {
         case "/profile.mobileconfig", "/profile":
             return profileResponse()
         case "/cert":
             return certResponse()
         default:
-            return landingPageResponse()
+            return landingPageResponse(userAgent: Self.headerValue("User-Agent", in: requestText),
+                                       host: Self.headerValue("Host", in: requestText))
         }
+    }
+
+    /// The value of one request header, matched case-insensitively.
+    static func headerValue(_ name: String, in request: String) -> String? {
+        let prefix = name.lowercased() + ":"
+        for line in request.components(separatedBy: "\r\n").dropFirst() {
+            if line.isEmpty { break }
+            if line.lowercased().hasPrefix(prefix) {
+                return line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+
+    /// Whether the page was opened in a browser that can't install profiles. iOS installs a
+    /// `.mobileconfig` only from Safari; Chrome, Firefox, Edge and in-app browsers just save the file.
+    static func isNonSafariBrowser(userAgent: String?) -> Bool {
+        guard let userAgent else { return false }
+        let otherBrowsers = ["CriOS", "FxiOS", "EdgiOS", "OPT/", "OPiOS", "GSA/", "DuckDuckGo", "Brave",
+                             "FBAN", "FBAV", "Instagram", "LinkedInApp", "Twitter", "Line/"]
+        if otherBrowsers.contains(where: userAgent.contains) { return true }
+        let isIOS = userAgent.contains("iPhone") || userAgent.contains("iPad") || userAgent.contains("iPod")
+        return isIOS && !userAgent.contains("Safari/")
+    }
+
+    /// A link that asks iOS to open this page in Safari. Only for a host made of address characters.
+    static func safariLink(forHost host: String?) -> String? {
+        guard let host, !host.isEmpty,
+              host.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || ".-:[]".unicodeScalars.contains($0) })
+        else { return nil }
+        return "x-safari-http://\(host)/"
+    }
+
+    /// "iPhone" or "iPad" from the user agent, for the page's wording. Never the raw header.
+    static func deviceName(userAgent: String?) -> String {
+        guard let userAgent else { return "device" }
+        if userAgent.contains("iPad") { return "iPad" }
+        if userAgent.contains("iPhone") || userAgent.contains("iPod") { return "iPhone" }
+        return "device"
+    }
+
+    /// The certificate setup page, laid out like Guided Setup & Repair: one step per row, each
+    /// saying what to do and what happens next. Downloading or installing the profile doesn't
+    /// verify anything; the check happens on the Mac.
+    static func landingPageHTML(userAgent: String?, host: String?) -> String {
+        let device = deviceName(userAgent: userAgent)
+        let inSafari = !isNonSafariBrowser(userAgent: userAgent)
+        var safariStep = ""
+        if !inSafari {
+            let link = safariLink(forHost: host)
+            let address = link.map { String($0.dropFirst("x-safari-".count)) }
+            let button = link.map { "<a class=\"button\" href=\"\($0)\">Open in Safari</a>" } ?? ""
+            let copy = address.map { "If nothing happens, copy <b>\($0)</b> into Safari." } ?? "Open this page in Safari."
+            safariStep = """
+            <section class="step attention">
+              <div class="marker" aria-hidden="true">!</div>
+              <div class="body">
+                <h2>Open this page in Safari</h2>
+                <p>Only Safari can install the profile. In this browser, the download is saved as a file and does nothing.</p>
+                \(button)
+                <p class="note">\(copy)</p>
+              </div>
+            </section>
+            """
+        }
+        let downloadAction = inSafari
+            ? "<a class=\"button\" href=\"/profile.mobileconfig\">Download profile</a>"
+            : "<span class=\"button disabled\" aria-disabled=\"true\">Download profile</span>"
+        return """
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <meta name="color-scheme" content="light dark">
+        <title>Trust JoesProxy on this \(device)</title>
+        <style>
+        :root { --bg: #f2f2f7; --card: #fff; --text: #1c1c1e; --secondary: #6c6c70; --accent: #007aff;
+                --line: #d1d1d6; --warn: #b25000; --warn-bg: #fff4e5; }
+        @media (prefers-color-scheme: dark) {
+          :root { --bg: #000; --card: #1c1c1e; --text: #f2f2f7; --secondary: #98989f; --accent: #0a84ff;
+                  --line: #38383a; --warn: #ff9f0a; --warn-bg: #2c2112; }
+        }
+        * { box-sizing: border-box; }
+        body { font: -apple-system-body; font-family: -apple-system, system-ui, sans-serif; margin: 0;
+               background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%; }
+        main { max-width: 560px; margin: 0 auto; padding: 28px 18px calc(32px + env(safe-area-inset-bottom)); }
+        header p { color: var(--secondary); margin: 4px 0 0; }
+        h1 { font-size: 1.6em; line-height: 1.2; margin: 0; }
+        h2 { font-size: 1.05em; margin: 0 0 4px; }
+        p { margin: 0 0 8px; line-height: 1.4; }
+        .steps { margin-top: 22px; display: grid; gap: 12px; }
+        .step { display: flex; gap: 14px; background: var(--card); border-radius: 14px; padding: 16px; }
+        .marker { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--accent);
+                  color: var(--accent); font-weight: 700; display: grid; place-items: center; }
+        .body { flex: 1; min-width: 0; }
+        .next { color: var(--secondary); }
+        .button { display: block; margin: 10px 0 8px; padding: 13px 16px; border-radius: 12px; background: var(--accent);
+                  color: #fff; text-align: center; font-weight: 600; text-decoration: none; }
+        .button.disabled { background: var(--line); color: var(--secondary); }
+        .attention { background: var(--warn-bg); }
+        .attention .marker { border-color: var(--warn); color: var(--warn); }
+        .note { font-size: 0.9em; color: var(--secondary); }
+        details { margin-top: 22px; color: var(--secondary); }
+        summary { cursor: pointer; }
+        details a { color: var(--accent); }
+        </style>
+        </head>
+        <body>
+        <main>
+        <header>
+          <h1>Trust JoesProxy on this \(device)</h1>
+          <p>So JoesProxy on your Mac can show this \(device)'s HTTPS traffic.</p>
+        </header>
+        <div class="steps">
+        \(safariStep)
+        <section class="step">
+          <div class="marker" aria-hidden="true">1</div>
+          <div class="body">
+            <h2>Download the profile</h2>
+            <p>Gets the JoesProxy certificate profile. Nothing is installed yet.</p>
+            \(downloadAction)
+            <p class="next">Next: Safari asks to allow a configuration profile. Tap <b>Allow</b>, then <b>Close</b>.</p>
+          </div>
+        </section>
+        <section class="step">
+          <div class="marker" aria-hidden="true">2</div>
+          <div class="body">
+            <h2>Install it in Settings</h2>
+            <p>Open <b>Settings</b> and tap <b>Profile Downloaded</b> near the top. Tap <b>Install</b> and enter your passcode.</p>
+            <p class="next">Not there? Look in Settings &gt; General &gt; VPN &amp; Device Management.</p>
+          </div>
+        </section>
+        <section class="step">
+          <div class="marker" aria-hidden="true">3</div>
+          <div class="body">
+            <h2>Turn on full trust</h2>
+            <p>In Settings &gt; General &gt; About &gt; <b>Certificate Trust Settings</b>, turn on <b>JoesProxy Root CA</b>.</p>
+            <p class="next">Without this, apps still refuse HTTPS connections through JoesProxy.</p>
+          </div>
+        </section>
+        <section class="step">
+          <div class="marker" aria-hidden="true">4</div>
+          <div class="body">
+            <h2>Check it on your Mac</h2>
+            <p>Back in JoesProxy, choose <b>Check again</b>. Installing the profile doesn't prove it works; the Mac checks a fresh request from this \(device).</p>
+          </div>
+        </section>
+        </div>
+        <details>
+          <summary>Need the certificate file instead?</summary>
+          <p><a href="/cert">Download JoesProxy Root CA (.cer)</a>. For tools that import a certificate directly. Most people should use the profile above.</p>
+        </details>
+        </main>
+        </body>
+        </html>
+        """
     }
 
     private func profileResponse() -> Data {
@@ -245,30 +405,8 @@ actor ProfileHostingServer {
         )
     }
 
-    private func landingPageResponse() -> Data {
-        let html = """
-        <!DOCTYPE html>
-        <html>
-        <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>JoesProxy Certificate Setup</title>
-        <style>
-        body { font-family: -apple-system, sans-serif; max-width: 480px; margin: 40px auto; padding: 0 20px; }
-        h1 { font-size: 22px; }
-        a { display: block; margin: 16px 0; font-size: 18px; text-decoration: none; color: #007aff; }
-        p { color: #555; font-size: 14px; }
-        </style>
-        </head>
-        <body>
-        <h1>JoesProxy Certificate Setup</h1>
-        <p>Tap a link to install the JoesProxy root certificate on this device.</p>
-        <a href="/profile.mobileconfig">&#8250; Install Trust Profile (.mobileconfig)</a>
-        <a href="/cert">&#8250; Download Root Certificate (.cer)</a>
-        <p style="margin-top:32px; font-size:12px; color:#999;">Install the trust profile first (recommended). Tap the link, follow the prompts in Settings, then enable trust in Certificate Trust Settings.</p>
-        </body>
-        </html>
-        """
+    private func landingPageResponse(userAgent: String?, host: String?) -> Data {
+        let html = Self.landingPageHTML(userAgent: userAgent, host: host)
         return httpResponse(
             status: "200 OK",
             contentType: "text/html; charset=utf-8",

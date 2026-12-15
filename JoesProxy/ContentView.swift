@@ -36,6 +36,8 @@ struct ContentView: View {
     @ObservedObject var selfValidationCoordinator: MCPSelfValidationCoordinator
     @ObservedObject var sessionStartCoordinator: SessionStartCoordinator
     @ObservedObject var compactModeController: CompactModeController
+    /// Passed through to the device setup guides, which observe it themselves.
+    let deviceSetupConfirmations: DeviceSetupConfirmationStore
     var uploadSpoolService: UploadSpoolService?
     @State private var exportAlert: ExportAlertContext?
     @State private var isHTTPSRulesPresented = false
@@ -89,6 +91,7 @@ struct ContentView: View {
         selfValidationCoordinator: MCPSelfValidationCoordinator,
         sessionStartCoordinator: SessionStartCoordinator,
         compactModeController: CompactModeController,
+        deviceSetupConfirmations: DeviceSetupConfirmationStore,
         uploadSpoolService: UploadSpoolService? = nil
     ) {
         self.viewModel = viewModel
@@ -99,6 +102,7 @@ struct ContentView: View {
         self.selfValidationCoordinator = selfValidationCoordinator
         self.sessionStartCoordinator = sessionStartCoordinator
         self.compactModeController = compactModeController
+        self.deviceSetupConfirmations = deviceSetupConfirmations
         self.uploadSpoolService = uploadSpoolService
 
         let storedJSON = UserDefaults.standard.string(forKey: Self.sessionTableColumnConfigKey) ?? ""
@@ -289,12 +293,16 @@ struct ContentView: View {
                         viewModel.copyCertificateShortCode()
                     }
                 )
+                .environment(\.appTextScale, textScale)
+                .dynamicTypeSize(viewModel.appTextSize.dynamicTypeSize)
+                .appFont(.body, scale: textScale)
             }
             .sheet(isPresented: $presentationState.isIOSSetupWalkthroughPresented,
                    onDismiss: presentationState.presentPendingSetupAfterDismissal) {
                 iOSSetupWalkthroughView(
                     isPresented: $presentationState.isIOSSetupWalkthroughPresented,
-                    viewModel: viewModel
+                    viewModel: viewModel,
+                    confirmations: deviceSetupConfirmations
                 )
             }
             .sheet(isPresented: $presentationState.isMacOSSetupWalkthroughPresented,
@@ -308,7 +316,8 @@ struct ContentView: View {
                    onDismiss: presentationState.presentPendingSetupAfterDismissal) {
                 TVOSSetupWalkthroughView(
                     isPresented: $presentationState.isTVOSSetupWalkthroughPresented,
-                    viewModel: viewModel
+                    viewModel: viewModel,
+                    confirmations: deviceSetupConfirmations
                 )
             }
             .sheet(isPresented: $presentationState.isSimulatorSetupWalkthroughPresented) {
@@ -4519,7 +4528,8 @@ struct ContentView: View {
         mcpServerController: coordinator.mcpServerController,
         selfValidationCoordinator: coordinator.selfValidationCoordinator,
         sessionStartCoordinator: coordinator.sessionStartCoordinator,
-        compactModeController: coordinator.compactModeController
+        compactModeController: coordinator.compactModeController,
+        deviceSetupConfirmations: coordinator.deviceSetupConfirmations
     )
         .environmentObject(AppPresentationState())
         .environmentObject(SettingsViewModel(configuration: coordinator.configuration, proxyRuntime: coordinator.proxyRuntime))

@@ -102,6 +102,13 @@ struct MCPEndpointGroupDTO: Equatable, Sendable, Codable {
     var lastSequence: UInt64
     var statusCounts: [String: Int]
     var maxDurationSeconds: Double?
+    /// Sessions in the group with a recorded duration; the percentiles below cover exactly these.
+    /// All four duration fields are omitted when the profile does not disclose duration.
+    var durationCount: Int? = nil
+    /// Exact nearest-rank percentiles over every matched session in the group, not a sample.
+    var durationP50Seconds: Double? = nil
+    var durationP95Seconds: Double? = nil
+    var durationP99Seconds: Double? = nil
     var overrideHitCount: Int
 }
 

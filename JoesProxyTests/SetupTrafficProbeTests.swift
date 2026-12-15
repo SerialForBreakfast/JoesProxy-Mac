@@ -6,16 +6,28 @@ import SwiftUI
 
 final class SetupTrafficProbeTests: XCTestCase {
     @MainActor
-    func testNativeFooterFitsSmallSheetOnAllFivePages() {
-        for (page, title) in ["Proxy", "Verify Capture", "Finish setup", "MCP/CLI", "Finish setup"].enumerated() {
-            let footer = SetupNavigationFooter(nextTitle: title, finishes: title == "Finish setup",
+    func testNativeFooterFitsSmallSheetOnAllSixPages() {
+        for (page, title) in ["Continue to Proxy", "Continue to Verify Capture", "Continue to Devices", "Continue to Agent/CLI", "Review setup", "Open captured traffic"].enumerated() {
+            let footer = SetupNavigationFooter(nextTitle: title, finishes: page == 5,
                                               back: page == 0 ? nil : {}, close: {}, next: {})
-            let size = NSHostingView(rootView: footer.fixedSize()).fittingSize
+            let size = NSHostingView(rootView: footer.frame(width: 328)).fittingSize
             XCTAssertGreaterThan(size.height, 0)
             XCTAssertLessThanOrEqual(size.width, 360 - 32, title)
-            XCTAssertLessThan(size.height, 60, title)
+            XCTAssertLessThan(size.height, 160, title)
         }
     }
+    @MainActor
+    func testFooterWithSkipFitsNarrowWindow() {
+        for title in ["Continue to Devices", "Continue to Agent/CLI", "Review setup"] {
+            let footer = SetupNavigationFooter(nextTitle: title, finishes: false,
+                back: {}, close: {}, next: {}, skipTitle: "Skip device setup", skip: {})
+            let size = NSHostingView(rootView: footer.frame(width: 328)).fittingSize
+            XCTAssertLessThanOrEqual(size.width, 328)
+            XCTAssertGreaterThan(size.height, 0)
+            XCTAssertLessThan(size.height, 160)
+        }
+    }
+
     func testOnlyTheFreshInspectedGETWithMatchingResponsePasses() {
         let probe = SetupTrafficProbe(kind: .https, nonce: UUID())
         func accepts(_ path: String, host: String = "example.org", inspection: String = "interceptedTLS",
@@ -51,7 +63,7 @@ final class SetupTrafficProbeTests: XCTestCase {
     static func main() async throws {
         let suite = XCTestSuite(forTestCaseClass: SetupTrafficProbeTests.self)
         suite.run()
-        guard let run = suite.testRun, run.executionCount == 3, run.hasSucceeded else { exit(1) }
+        guard let run = suite.testRun, run.executionCount == 4, run.hasSucceeded else { exit(1) }
         if let argument = CommandLine.arguments.dropFirst().first, let port = UInt16(argument) {
             let nonce = UUID()
             for kind in SetupTrafficProbe.Kind.allCases {

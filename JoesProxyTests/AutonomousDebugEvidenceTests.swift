@@ -5,7 +5,8 @@ import XCTest
 
 extension MCPResponseDisclosureIntegrationTests {
     func testWireScalarContract() async throws {
-        guard Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String == "1.9.1" else { throw XCTSkip("Typed contract introduced in build 25") }
+        guard let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+              version.compare("1.9.1", options: .numeric) != .orderedAscending else { throw XCTSkip("Typed contract introduced in build 25") }
         let stack = try await makeStack()
         _ = try stack.grantStore.addGrant(clientID: stack.enrollment.client.id, capability: .bodyRead, mode: .untilSessionEnd)
         let before = #"{"flag":false,"literal":"false","mixed":"false","zero":0,"authToken":false}"#

@@ -195,4 +195,39 @@ final class HLSParserTests: XCTestCase {
         XCTAssertEqual(steering.pathwayID, "cdn-a")
         XCTAssertEqual(steering.reloadURI, "https://steering.example.com/reload")
     }
+
+    func testCRLFPlaylistParsesEveryLine() {
+        let text = "#EXTM3U\r\n#EXT-X-TARGETDURATION:6\r\n#EXTINF:6.0,\r\nseg0.ts\r\n#EXTINF:6.0,\r\nseg1.ts\r\n#EXT-X-ENDLIST\r\n"
+
+        let manifest = HLSParser.parse(text, baseURL: URL(string: "https://cdn.example.com/vod/index.m3u8"))
+
+        XCTAssertEqual(manifest.targetDuration, 6, "CRLF line endings (RFC 8216) must split into lines")
+        XCTAssertEqual(manifest.segments.map(\.uri), ["https://cdn.example.com/vod/seg0.ts", "https://cdn.example.com/vod/seg1.ts"])
+        XCTAssertTrue(manifest.hasEndList)
+    }
+
+    func testSequenceTagsAreReadAndNotMistakenForDiscontinuities() {
+        let text = """
+        #EXTM3U
+        #EXT-X-TARGETDURATION:6
+        #EXT-X-MEDIA-SEQUENCE:42
+        #EXT-X-DISCONTINUITY-SEQUENCE:3
+        #EXT-X-PLAYLIST-TYPE:EVENT
+        #EXTINF:6.0,
+        seg42.ts
+        #EXT-X-DISCONTINUITY
+        #EXTINF:6.0,
+        seg43.ts
+        """
+
+        let manifest = HLSParser.parse(text, baseURL: URL(string: "https://cdn.example.com/live/index.m3u8"))
+
+        XCTAssertEqual(manifest.mediaSequence, 42)
+        XCTAssertEqual(manifest.discontinuitySequence, 3)
+        XCTAssertEqual(manifest.playlistType, "EVENT")
+        XCTAssertFalse(manifest.hasEndList)
+        XCTAssertEqual(manifest.segments.map(\.isDiscontinuityBoundary), [false, true],
+                       "EXT-X-DISCONTINUITY-SEQUENCE must not mark the first segment as a boundary")
+        XCTAssertEqual(manifest.sequenceNumber(ofSegmentAt: 1), 43)
+    }
 }

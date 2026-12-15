@@ -205,6 +205,18 @@ final class MCPResponseDisclosureIntegrationTests: XCTestCase {
         XCTAssertEqual(work.value, 3)
     }
 
+    /// Wire size of tools/list as a client sees it. Ceilings per toolset live in
+    /// MCPMediaDiscoveryTests.testDiscoveryCatalogsStayWithinPerToolsetByteBudgets.
+    func testToolCatalogWireBytesAreReported() async throws {
+        let stack = try await makeStack()
+        let full = try await callRPC(stack: stack, method: "tools/list", params: [:])
+        _ = try await callSessionSummary(stack: stack, toolName: "agent_toolset_select", toolArguments: ["toolset": "core"])
+        let core = try await callRPC(stack: stack, method: "tools/list", params: [:])
+        // Before this change (2026-11-17): core 36,817 bytes, default 74,268 bytes.
+        print("EFFICIENCY_METRIC discovery-budget-v2 wire fullBytes=\(full.wireBytes) coreBytes=\(core.wireBytes)")
+        XCTAssertLessThan(core.wireBytes, full.wireBytes)
+    }
+
     func testRateLimitedRequestGetsStructuredRetryInterval() async throws {
         let stack = try await makeStack()
         let body = try JSONSerialization.data(withJSONObject: [
@@ -234,7 +246,6 @@ final class MCPResponseDisclosureIntegrationTests: XCTestCase {
         XCTAssertTrue((1...60).contains(retryAfter))
         XCTAssertEqual(response.headers["Retry-After"], String(retryAfter))
     }
-
 
     func testRetryGuidanceOnControlPlaneAndStreamRejections() async throws {
         for route in ["POST", "DELETE", "SSE"] {
@@ -267,6 +278,30 @@ final class MCPResponseDisclosureIntegrationTests: XCTestCase {
             let details = try XCTUnwrap(object["details"] as? [String: String])
             XCTAssertEqual(response.headers["Retry-After"], details["retryAfterSeconds"], route)
         }
+    }
+
+    /// A caller with an invalid credential is told the whole window, never a computed interval
+    /// that would include the shared global bucket and so reveal other clients' request times.
+    func testUnauthenticatedRateLimitReportsTheWholeWindow() async throws {
+        let stack = try await makeStack()
+        let body = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": [:]
+        ])
+        var limited: MCPHTTPResponse?
+        for _ in 0...MCPServerLimits.requestRatePerClientPerMinute {
+            let response = await stack.protocolService.handleHTTPRequest(
+                method: "POST", path: MCPNetworkConstants.endpointPath,
+                headers: ["authorization": "Bearer synthetic-invalid-credential",
+                          "accept": "application/json, text/event-stream", "content-type": "application/json",
+                          "host": "127.0.0.1:\(NetworkConstants.mcpDefaultPort)"],
+                body: body)
+            if response.status == 429 { limited = response; break }
+            XCTAssertEqual(response.status, 401)
+        }
+        let response = try XCTUnwrap(limited, "Repeated invalid credentials must be rate limited within one window")
+        let details = try XCTUnwrap(try response.jsonBodyObject()["details"] as? [String: String])
+        XCTAssertEqual(details["retryAfterSeconds"], "60")
+        XCTAssertEqual(response.headers["Retry-After"], "60")
     }
 
     func testArtifactWorkflowMeasuresEveryAttemptAndWarmCalculationEnvelope() async throws {
@@ -1106,6 +1141,9 @@ final class MCPResponseDisclosureIntegrationTests: XCTestCase {
 
     struct TestStack {
         let protocolService: MCPProtocolService
+        let clientRegistry: MCPClientRegistry
+        let policyStore: MCPPolicyStore
+        let approvalStore: MCPApprovalStore
         let grantStore: MCPClientGrantStore
         let enrollment: MCPClientRegistry.EnrollmentResult
         let session: SessionRecord
@@ -1176,6 +1214,9 @@ final class MCPResponseDisclosureIntegrationTests: XCTestCase {
         )
         return TestStack(
             protocolService: protocolService,
+            clientRegistry: clientRegistry,
+            policyStore: policyStore,
+            approvalStore: approvalStore,
             grantStore: grantStore,
             enrollment: enrollment,
             session: session,
@@ -1202,7 +1243,7 @@ final class MCPResponseDisclosureIntegrationTests: XCTestCase {
         return try await callRPC(stack: stack, method: "tools/call", params: ["name": toolName, "arguments": arguments])
     }
 
-    func callRPC(stack: TestStack, method: String, params: [String: Any], session: String? = nil) async throws -> ToolResponse {
+    func sendRPC(stack: TestStack, method: String, params: [String: Any], session: String? = nil, bearer: String? = nil) async throws -> (Data, MCPHTTPResponse) {
         let body = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0",
             "id": 1,
@@ -1213,7 +1254,7 @@ final class MCPResponseDisclosureIntegrationTests: XCTestCase {
             method: "POST",
             path: MCPNetworkConstants.endpointPath,
             headers: [
-                "authorization": "Bearer \(stack.enrollment.plaintextCredential)",
+                "authorization": "Bearer \(bearer ?? stack.enrollment.plaintextCredential)",
                 "accept": "application/json, text/event-stream",
                 "content-type": "application/json",
                 "host": "127.0.0.1:\(NetworkConstants.mcpDefaultPort)",
@@ -1222,6 +1263,11 @@ final class MCPResponseDisclosureIntegrationTests: XCTestCase {
             ],
             body: body
         )
+        return (body, response)
+    }
+
+    func callRPC(stack: TestStack, method: String, params: [String: Any], session: String? = nil, bearer: String? = nil) async throws -> ToolResponse {
+        let (body, response) = try await sendRPC(stack: stack, method: method, params: params, session: session, bearer: bearer)
         let object = try response.jsonBodyObject()
         if let error = object["error"] as? [String: Any] {
             return ToolResponse(result: nil, errorData: error["data"] as? [String: Any] ?? error, wireBytes: response.body.count)

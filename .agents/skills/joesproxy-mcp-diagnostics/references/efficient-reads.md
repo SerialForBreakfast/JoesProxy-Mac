@@ -8,11 +8,18 @@
   and provider usage remain unknown; failures/retries count and bytes never imply tokens.
 
 - **Compact discovery:** start routine triage with `agent_toolset_select` set to `core`
-  (CLI `toolset select core`), then select the task-specific catalog when needed. Preserve
+  (CLI `toolset select --name core`), then select the task-specific catalog when needed. Preserve
   existing client preferences; use `all` for coverage audits. Discovery does not change authority.
-- **Find examples:** use `sessions_search` for status, duration, body availability or override-hit filters. Endpoint groups summarize the matched query. Request auth-chain evidence only for credential continuity.
+- **Find a tool:** call `tool_find` with keywords before switching toolsets. It returns permitted tools from every catalog; call a listed tool directly.
+- **Find examples:** use `sessions_search` for status, duration, body availability or override-hit filters. Endpoint groups summarize the matched query, including duration p50/p95/p99 when duration is disclosed. Request auth-chain evidence only for credential continuity.
 - **Review a rule after a marker:** use `capture_activity_since_marker` with the rule ID and marker or sequence. Near misses describe predicate mismatches. Verify delivery against recorded evidence.
 - **Count across a time window:** use `capture_calculate` with `filter.startedAfter` and `filter.startedBefore`, dataset `sessionMetadata`, empty selectionPointer, and one rowCount or groupCount on /statusCode. CLI: `capture calculate --started-after <ISO8601> --started-before <ISO8601> --dataset sessionMetadata --operation groupCount --field-pointer /statusCode`. Treat missing status as a group. Check omittedGroups and capture coverage before reporting an exact histogram. Request a matching session only when the caller needs an example.
+- **Trends and latency over a window:** in the same filtered `capture_calculate`, use groupCount on /startedAtBucket with bucketSeconds (at most 500 buckets) for counts over time, or numericSummary on /durationMs or /responseBytes with percentiles [50, 95, 99]. Add a where on /statusCode for errors over time. CLI: `--bucket-seconds 60` or `--percentiles 50,95,99`.
+- **Long lists:** pass `rowFormat: "table"` to `sessions_list` or `sessions_search` to get field names once and one value array per session.
+- **Poll without re-reading:** for supported MCP reads, return `resultDigest` as `ifResultDigest` on the same query. An unchanged answer contains `unchanged: true` and `resultDigest`. Keep the previous answer. If it is missing, read again without the digest.
+- **Work on a found set:** `sessions_search` with `retainResult: true` returns `resultHandle`. Pass it to `capture_calculate` instead of `filter`, or back to `sessions_search` with more filters, instead of re-sending session IDs.
+- **LLM request sizes and usage:** `capture_calculate` with `dataset: llmExchanges` and a time window measures captured provider requests: tool-definition and tool-result bytes, tool calls, and token counts copied from the provider (`reported*`, not verified; compare within one provider). Needs body-read approval. `llm_stream_inspection` returns a summary unless you ask for `projection: "full"`.
+- **Expensive LLM tool calls:** `llm_conversation_audit` with a time window rebuilds agent conversations from captured provider requests and ranks tool results resent on later turns, tool definitions and prompt changes by bytes. One call replaces reading every request body. Needs body-read approval.
 - **Local calculations:** use `capture_calculate` (CLI `capture calculate`) for explicit live
   session IDs: group allowed session metadata or calculate one complete JSON response at an
   explicit pointer. Six operations: rowCount, fieldStats, distinctCount, numericSummary,

@@ -38,6 +38,7 @@ final class MCPProtocolService {
     private let disclosureSerializer: MCPDisclosureSerializer
     private let evidenceReferenceStore = MCPEvidenceReferenceStore()
     private let briefReadCache = MCPBriefReadCache()
+    private let resultHandles = MCPResultHandleStore()
     /// Content-free work counter for repeat-read regression measurements; process lifetime only.
     private(set) var briefAnalysisExecutionCount = 0
     private let approvalStore: MCPApprovalStore
@@ -336,6 +337,16 @@ final class MCPProtocolService {
     }
 
     var activeSessionCount: Int { sessions.count }
+
+    /// A current authenticated session is stronger evidence than a stored enrollment.
+    func hasRecentSetupConnection(now: Date = Date()) -> Bool {
+        sessions.values.contains { session in
+            guard session.initialized, !session.restricted,
+                  (0..<300).contains(now.timeIntervalSince(session.lastActivityAt)),
+                  let client = clientRegistry.client(id: session.clientID) else { return false }
+            return client.credentialState == .active && client.credentialGeneration == session.credentialGeneration
+        }
+    }
 
     func activeSessionCount(forClientID clientID: String) -> Int {
         sessions.values.filter { $0.clientID == clientID && !$0.restricted }.count
@@ -908,6 +919,16 @@ final class MCPProtocolService {
         productionToolDescriptorsByName.count
     }
 
+    /// Canonical descriptors a toolset can list, before policy filtering. Discovery byte budgets
+    /// measure this so a tool hidden by one test profile cannot grow unnoticed.
+    func canonicalToolDescriptors(in toolset: MCPToolset) -> [(name: String, descriptor: [String: Any])] {
+        MCPCapabilitiesManifestBuilder.productionTools.compactMap { tool in
+            guard tool.discoveryToolsets.contains(toolset),
+                  let descriptor = productionToolDescriptorsByName[tool.name] else { return nil }
+            return (tool.name, descriptor)
+        }
+    }
+
     private func listedProductionTools(
         for client: MCPClientRecord
     ) -> [MCPCapabilitiesManifestBuilder.ProductionTool] {
@@ -1186,7 +1207,32 @@ final class MCPProtocolService {
         }
     }
 
+    /// Conditional-read wrapper: listed read tools accept `ifResultDigest` and return `resultDigest`.
     private func handleToolsCall(
+        id: Any?,
+        params: [String: Any],
+        client: MCPClientRecord,
+        context: RequestContext
+    ) async -> [String: Any] {
+        let name = params["name"] as? String ?? ""
+        guard MCPResultDigest.tools.contains(name) else {
+            return await dispatchToolsCall(id: id, params: params, client: client, context: context)
+        }
+        var arguments = params["arguments"] as? [String: Any] ?? [:]
+        let requested = arguments.removeValue(forKey: MCPResultDigest.argumentKey)
+        guard requested == nil || (MCPBriefReadCache.validDigest(requested) && requested is String) else {
+            return MCPHTTPResponse.jsonRPCObject(id: id, error: (-32602, "ifResultDigest must be a 64-character lowercase hex digest."))
+        }
+        var forwarded = params
+        forwarded["arguments"] = arguments
+        let response = await dispatchToolsCall(id: id, params: forwarded, client: client, context: context)
+        return MCPResultDigest.apply(
+            to: response, requested: requested as? String, tool: name, arguments: arguments,
+            clientID: client.id, policyRevision: policyStore.policyRevision.rawValue
+        ) { toolStructuredResult(id: id, payload: $0) }
+    }
+
+    private func dispatchToolsCall(
         id: Any?,
         params: [String: Any],
         client: MCPClientRecord,
@@ -1230,6 +1276,8 @@ final class MCPProtocolService {
             return toolsetStatusTool(id: id, client: client, relistRequired: false)
         case "agent_toolset_select":
             return toolsetSelectTool(id: id, arguments: arguments, client: client)
+        case "tool_find":
+            return toolFindTool(id: id, arguments: arguments, client: client)
         case "sessions_list":
             return await sessionsPage(id: id, arguments: arguments, client: client, queryDigest: "sessions_list", filter: nil)
         case "sessions_search":
@@ -1397,8 +1445,10 @@ final class MCPProtocolService {
             return await certificateIdentityTool(id: id, name: name, arguments: arguments, client: client, context: context)
         case "propose_hypothesis_dag", "step_hypothesis_graph", "get_fault_bisection_report":
             return agenticGraphTool(id: id, name: name, arguments: arguments)
+        case "llm_conversation_audit":
+            return await llmConversationAuditTool(id: id, arguments: arguments, client: client, context: context)
         case "llm_stream_inspection", "propose_llm_stream_fault":
-            return llmInspectionTool(id: id, name: name, arguments: arguments)
+            return await llmInspectionTool(id: id, name: name, arguments: arguments, client: client, context: context)
         case "propose_temporal_permutation_plan", "step_temporal_permutation_plan",
              "get_race_condition_fuzz_report":
             return concurrencyFuzzingTool(id: id, name: name, arguments: arguments)
@@ -1514,6 +1564,82 @@ final class MCPProtocolService {
         }
     }
 
+    /// Keyword lookup over policy-available tools. Discovery is not authorization, and input
+    /// schemas stay in tools/list, so a result never widens what the client can call or see.
+    private func toolFindTool(id: Any?, arguments: [String: Any], client: MCPClientRecord) -> [String: Any] {
+        guard Set(arguments.keys).isSubset(of: ["query", "toolset", "limit"]),
+              let query = arguments["query"] as? String,
+              case let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty, query.count <= 200 else {
+            return MCPHTTPResponse.jsonRPCObject(id: id, error: (-32602, "query must be 1 to 200 characters of keywords."))
+        }
+        var toolset: MCPToolset?
+        if let raw = arguments["toolset"] {
+            guard let name = raw as? String, let value = MCPToolset(rawValue: name) else {
+                return MCPHTTPResponse.jsonRPCObject(
+                    id: id, error: (-32602, "toolset must be one of: \(MCPToolset.allCases.map(\.rawValue).joined(separator: ", ")).")
+                )
+            }
+            toolset = value
+        }
+        var limit = 5
+        if let raw = arguments["limit"] {
+            guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue == Double(number.intValue), (1...10).contains(number.intValue) else {
+                return MCPHTTPResponse.jsonRPCObject(id: id, error: (-32602, "limit must be a whole number from 1 to 10."))
+            }
+            limit = number.intValue
+        }
+        let candidates = policyAvailableProductionTools(for: client).filter { toolset == nil || $0.discoveryToolsets.contains(toolset!) }
+        let ranked = Self.rankTools(candidates, query: trimmed)
+        let currentToolset = client.effectiveToolset
+        let items: [[String: Any]] = ranked.prefix(limit).map { tool in
+            [
+                "name": tool.name,
+                "description": tool.description,
+                "capability": tool.capability.rawValue,
+                "toolsets": MCPToolset.allCases.filter { tool.discoveryToolsets.contains($0) && $0 != .all }.map(\.rawValue),
+                "inCurrentToolset": tool.discoveryToolsets.contains(currentToolset)
+            ]
+        }
+        let payload: [String: Any] = [
+            "query": trimmed,
+            "items": items,
+            "matchCount": ranked.count,
+            "truncated": ranked.count > limit,
+            "currentToolset": currentToolset.rawValue,
+            "recommendedAction": items.isEmpty
+                ? "Try broader keywords or documentation_search."
+                : "Call a listed tool directly; tools outside the current toolset remain callable when permitted."
+        ]
+        return toolStructuredResult(id: id, payload: payload)
+    }
+
+    /// Deterministic ranking: every keyword must appear in the name or description. Name hits
+    /// outrank description hits; ties break by name.
+    static func rankTools(
+        _ tools: [MCPCapabilitiesManifestBuilder.ProductionTool], query: String
+    ) -> [MCPCapabilitiesManifestBuilder.ProductionTool] {
+        let keywords = query.lowercased()
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+        guard !keywords.isEmpty else { return [] }
+        let scored: [(score: Int, tool: MCPCapabilitiesManifestBuilder.ProductionTool)] = tools.compactMap { tool in
+            let name = tool.name.lowercased()
+            let nameWords = Set(name.split(separator: "_").map(String.init))
+            let description = tool.description.lowercased()
+            var score = 0
+            for keyword in keywords {
+                if nameWords.contains(keyword) { score += 100 }
+                else if name.contains(keyword) { score += 60 }
+                else if description.contains(keyword) { score += 10 }
+                else { return nil }
+            }
+            return (score, tool)
+        }
+        return scored.sorted { $0.score != $1.score ? $0.score > $1.score : $0.tool.name < $1.tool.name }.map(\.tool)
+    }
+
     private func capacityWarning(status: MCPCaptureStatusDTO?, records: [SessionRecord],
                                  includesHistory: Bool) -> String? {
         var issues: [String] = []
@@ -1553,10 +1679,40 @@ final class MCPProtocolService {
             let cursor = try decodeCursor(arguments["cursor"])
             let projection = try responseProjection(from: arguments)
             let sinceSequence = try normalizedUInt64(arguments["sinceSequence"], fieldName: "sinceSequence")
+            let tableRows: Bool
+            switch arguments["rowFormat"] {
+            case nil: tableRows = false
+            case let value as String where value == "objects" || value == "table": tableRows = value == "table"
+            default: throw MCPStructuredError.malformedRequest(message: "rowFormat must be objects or table.")
+            }
+            var retainResult = false
+            if let raw = arguments["retainResult"] {
+                guard queryDigest != "sessions_list", let flag = raw as? Bool else {
+                    throw MCPStructuredError.malformedRequest(message: "retainResult is a sessions_search boolean.")
+                }
+                retainResult = flag
+            }
+            var filter = filter
+            var handleScope = ""
+            if let raw = arguments["resultHandle"] {
+                guard queryDigest != "sessions_list", let handle = raw as? String, handle.utf8.count <= 64 else {
+                    throw MCPStructuredError.malformedRequest(message: "resultHandle is a sessions_search handle string.")
+                }
+                do {
+                    var scoped = filter ?? MCPSessionSnapshotService.ListFilter()
+                    scoped.sessionIDs = try resolveRetainedResult(handle, client: client)
+                    filter = scoped
+                } catch let failure as MCPResultHandleStore.Failure {
+                    throw MCPResultHandleStore.structuredError(failure)
+                }
+                handleScope = ":handle=\(handle)"
+            }
             let stateToken = captureStateToken()
             let capacity = captureStatusProvider?()
-            let effectiveQueryDigest = "\(queryDigest):\(projection.rawValue):\(sinceSequence)"
-            if cursor == nil, arguments["ifStateToken"] as? String == stateToken {
+            // Cursors bind to output options as well as the query, so a page cannot switch shape mid-walk.
+            let effectiveQueryDigest = "\(queryDigest):\(projection.rawValue):\(sinceSequence):\(tableRows ? "table" : "objects")\(handleScope)"
+            // retainResult needs the full match set, so it never takes the unchanged-page shortcut.
+            if cursor == nil, !retainResult, arguments["ifStateToken"] as? String == stateToken {
                 let pageDTO = MCPSessionListPageDTO(
                     captureWarning: capacityWarning(status: capacity, records: [], includesHistory: true),
                     items: [],
@@ -1611,8 +1767,9 @@ final class MCPProtocolService {
             let page = try snapshotService.page(
                 request: .init(limit: requestedLimit, cursor: cursor, queryDigest: effectiveQueryDigest,
                                orderingDigest: "sequence_asc", filter: filter, minimumSequenceExclusive: sinceSequence,
-                               includeAggregateInput: deduplicateBy != nil || includeAuthChain),
+                               includeAggregateInput: deduplicateBy != nil || includeAuthChain || retainResult),
                 clientID: client.id, policyRevision: policyRevision, disclosure: disclosureSerializer)
+            var retained: (handle: String, expiresAt: Date)?
             var endpointGroups: [MCPEndpointGroupDTO]?
             var authChain: AuthChainBrief.Report?
             if let matches = page.aggregateInput {
@@ -1635,6 +1792,14 @@ final class MCPProtocolService {
                       policyEvaluator.effectiveAllows(capability: queryDigest == "sessions_list" ? .sessionList : .sessionSearch, client: current),
                       epoch == snapshotService.captureEpoch else {
                     throw MCPStructuredError(code: .policyDenied, message: "Capture or access changed during the search.")
+                }
+                if retainResult {
+                    do {
+                        retained = try resultHandles.retain(Set(matches.map(\.record.id)), client: client,
+                                                            policyRevision: policyRevision, captureEpoch: epoch)
+                    } catch let failure as MCPResultHandleStore.Failure {
+                        throw MCPResultHandleStore.structuredError(failure)
+                    }
                 }
             }
             var limit = requestedLimit
@@ -1680,6 +1845,7 @@ final class MCPProtocolService {
                     authChain: authChain
                 )
                 encodedData = try encoder.encode(MCPDTOEnvelope(payload: pageDTO))
+                if tableRows { encodedData = try Self.tabularSessionPage(encodedData) }
 
                 if encodedData.count <= responseBudget {
                     break
@@ -1699,12 +1865,39 @@ final class MCPProtocolService {
                 truncatedByBudget = true
             }
 
-            return toolStructuredResult(id: id, payload: try jsonObject(from: encodedData))
+            var result = try jsonObject(from: encodedData)
+            if let retained {
+                let handle: [String: Any] = ["id": retained.handle, "matchCount": page.aggregateInput?.count ?? 0,
+                                             "expiresInSeconds": Int(MCPResultHandleStore.lifetime)]
+                if var inner = result["payload"] as? [String: Any] { inner["resultHandle"] = handle; result["payload"] = inner }
+                else { result["resultHandle"] = handle }
+            }
+            return toolStructuredResult(id: id, payload: result)
         } catch let error as MCPStructuredError {
             return structuredErrorJSONRPC(id: id, error: error)
         } catch {
             return MCPHTTPResponse.jsonRPCObject(id: id, error: (-32002, "sessions query failed."))
         }
+    }
+
+    /// Rewrites a session page's `items` as `columns` (field names once) and `rows` (one array of
+    /// values per session, null where a field is absent). Same sessions, same disclosed fields.
+    static func tabularSessionPage(_ data: Data) throws -> Data {
+        guard var envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+        let nested = envelope["payload"] as? [String: Any]
+        var page = nested ?? envelope
+        guard let items = page["items"] as? [[String: Any]] else { return data }
+        var keys = Set<String>()
+        for item in items { keys.formUnion(item.keys) }
+        let columns = keys.sorted { lhs, rhs in
+            lhs == "id" ? rhs != "id" : (rhs == "id" ? false : lhs < rhs)
+        }
+        page["columns"] = columns
+        page["rows"] = items.map { item in columns.map { item[$0] ?? NSNull() } }
+        page["rowFormat"] = "table"
+        page.removeValue(forKey: "items")
+        if nested != nil { envelope["payload"] = page } else { envelope = page }
+        return try JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys])
     }
 
     private func sessionsSearchDigest(arguments: [String: Any]) -> String {
@@ -2465,65 +2658,193 @@ final class MCPProtocolService {
     }
 
     /// Copies the retained source on the main actor, scans on the worker, then rechecks disclosure and history.
-    private func filteredCalculation(id: Any?, arguments: [String: Any], client: MCPClientRecord) async throws -> [String: Any] {
+    private func filteredCalculation(id: Any?, arguments: [String: Any], client: MCPClientRecord,
+                                     context: RequestContext) async throws -> [String: Any] {
         guard try JSONSerialization.data(withJSONObject: MCPArgumentDigest.dispatchArguments(arguments)).count <= 8192,
-              Set(arguments.keys).isSubset(of: ["filter", "operation", "dataset", "selectionPointer", "approval"]),
-              arguments["dataset"] as? String == "sessionMetadata", arguments["selectionPointer"] as? String == "",
-              let operation = arguments["operation"] as? [String: Any],
-              let scope = arguments["filter"] as? [String: String],
-              Set(scope.keys).isSubset(of: ["method", "domain", "path", "startedAfter", "startedBefore"]),
-              scope.values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.utf8.count <= 512 }),
-              let filter = sessionsSearchFilter(arguments: scope), let start = filter.startedAfter,
-              let end = filter.startedBefore, start <= end else { throw ArtifactAnalysisFailure.malformedRequest }
+              Set(arguments.keys).isSubset(of: ["filter", "resultHandle", "operation", "dataset", "selectionPointer", "approval"]),
+              (arguments["filter"] == nil) != (arguments["resultHandle"] == nil),
+              let dataset = arguments["dataset"] as? String, dataset == "sessionMetadata" || dataset == "llmExchanges",
+              arguments["selectionPointer"] as? String == "",
+              var operation = arguments["operation"] as? [String: Any] else { throw ArtifactAnalysisFailure.malformedRequest }
+        // llmExchanges: one row per captured LLM provider request, read from its bodies.
+        let llm = dataset == "llmExchanges"
+        let scope: [String: String]
+        let filter: MCPSessionSnapshotService.ListFilter
+        let start: Date, end: Date
+        var handleID: String?
+        if let raw = arguments["resultHandle"] {
+            // A retained search result: exactly its frozen members, under search permission. The
+            // window is the members' own first and last start times.
+            guard let handle = raw as? String, handle.utf8.count <= 64 else { throw ArtifactAnalysisFailure.malformedRequest }
+            let members: Set<UUID>
+            do {
+                members = try resolveRetainedResult(handle, client: client)
+            } catch let failure as MCPResultHandleStore.Failure {
+                throw MCPResultHandleStore.structuredError(failure)
+            }
+            let times = snapshotService.sourceSessionStore.sessions.lazy
+                .filter { members.contains($0.id) }.map(\.timing.startedAt)
+            // No retained member: an empty window at the current time, so nothing reports a 1970 start.
+            let now = Date()
+            start = times.min() ?? now
+            end = times.max() ?? start
+            var membership = MCPSessionSnapshotService.ListFilter()
+            membership.sessionIDs = members
+            filter = membership
+            scope = [:]
+            handleID = handle
+        } else {
+            guard let window = arguments["filter"] as? [String: String],
+                  Set(window.keys).isSubset(of: ["method", "domain", "path", "startedAfter", "startedBefore"]),
+                  window.values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.utf8.count <= 512 }),
+                  let parsed = sessionsSearchFilter(arguments: window), let after = parsed.startedAfter,
+                  let before = parsed.startedBefore, after <= before else { throw ArtifactAnalysisFailure.malformedRequest }
+            scope = window
+            filter = parsed
+            start = after
+            end = before
+        }
+        // bucketSeconds belongs to the filtered time-bucket form only; the generic query never sees it.
+        let rawBucketSeconds = operation.removeValue(forKey: "bucketSeconds")
         let query = try ArtifactCalculation.Query(selectionPointer: "", operation: operation)
-        guard query.kind == .rowCount || (query.kind == .groupCount && query.fieldPointer == "/statusCode"),
-              query.predicate == nil || query.predicate?.fieldPointer == "/statusCode" else {
+        let isTimeBuckets = query.kind == .groupCount && query.fieldPointer == "/startedAtBucket"
+        let summaryField = query.kind == .numericSummary ? query.fieldPointer : nil
+        let llmPointers = LLMExchange.stringPointers.union(LLMExchange.numericPointers)
+        let validOperation: Bool
+        if llm {
+            validOperation = query.kind == .rowCount
+                || (query.kind == .groupCount && (isTimeBuckets || llmPointers.contains(query.fieldPointer ?? "")))
+                || LLMExchange.numericPointers.contains(summaryField ?? "")
+            guard query.predicate == nil || llmPointers.contains(query.predicate?.fieldPointer ?? "") else {
+                throw ArtifactAnalysisFailure.malformedRequest
+            }
+        } else {
+            validOperation = query.kind == .rowCount
+                || (query.kind == .groupCount && (query.fieldPointer == "/statusCode" || isTimeBuckets))
+                || summaryField == "/durationMs" || summaryField == "/responseBytes"
+            guard query.predicate == nil || query.predicate?.fieldPointer == "/statusCode" else {
+                throw ArtifactAnalysisFailure.malformedRequest
+            }
+        }
+        guard validOperation, isTimeBuckets == (rawBucketSeconds != nil) else {
             throw ArtifactAnalysisFailure.malformedRequest
+        }
+        var bucketSeconds = 0
+        if isTimeBuckets {
+            guard let number = rawBucketSeconds as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue == Double(number.intValue), (1...3600).contains(number.intValue) else {
+                throw MCPStructuredError(code: .malformedRequest, message: "bucketSeconds must be a whole number from 1 to 3600.")
+            }
+            bucketSeconds = number.intValue
+            let buckets = ArtifactCalculation.timeBucketLayout(start: start, end: end, bucketSeconds: bucketSeconds)?.count ?? .max
+            guard buckets <= ArtifactCalculation.maximumTimeBuckets else {
+                // Suggest only a width that is accepted and fits once buckets are aligned.
+                let fits = { (width: Int) in
+                    (ArtifactCalculation.timeBucketLayout(start: start, end: end, bucketSeconds: width)?.count ?? .max)
+                        <= ArtifactCalculation.maximumTimeBuckets
+                }
+                let estimate = Int((end.timeIntervalSince(start) / Double(ArtifactCalculation.maximumTimeBuckets - 1)).rounded(.up))
+                var suggestion: Int?
+                let lowest = max(estimate, bucketSeconds + 1)
+                if lowest <= 3600 { suggestion = (lowest...3600).first(where: fits) }
+                let advice = suggestion.map { "Use bucketSeconds of at least \($0) or narrow the window." }
+                    ?? "Narrow the window; even 3600-second buckets exceed the limit."
+                var details = ["bucketCount": String(buckets), "maximumBuckets": String(ArtifactCalculation.maximumTimeBuckets)]
+                if let suggestion { details["minimumBucketSeconds"] = String(suggestion) }
+                throw MCPStructuredError(
+                    code: .malformedRequest,
+                    message: "The window needs \(buckets) buckets; the limit is \(ArtifactCalculation.maximumTimeBuckets). \(advice)",
+                    details: details)
+            }
         }
         let profile = try policyStore.resolvedProfile(for: client.assignedProfileID)
         var fields: Set<MCPPolicyFieldClass> = [.timestamps]
         try requireFilterDisclosure(filter, allowedFields: profile.allowedFieldClasses)
         if filter.method != nil { fields.insert(.method) }
-        if query.kind == .groupCount || query.predicate?.fieldPointer == "/statusCode" { fields.insert(.statusCode) }
+        let needsStatus = !llm && ((query.kind == .groupCount && !isTimeBuckets) || query.predicate?.fieldPointer == "/statusCode")
+        if needsStatus { fields.insert(.statusCode) }
+        if summaryField == "/durationMs" { fields.insert(.duration) }
+        // Response size is otherwise visible only as the Content-Length safe header.
+        if summaryField == "/responseBytes" { fields.insert(.safeHeaders) }
         guard policyEvaluator.effectiveAllows(capability: .sessionSearch, client: client),
               fields.isSubset(of: profile.allowedFieldClasses) else {
             throw MCPStructuredError(code: .policyDenied, message: "Profile does not grant the selected metadata.")
         }
         guard !artifactWorker.busy else { throw ArtifactAnalysisFailure.busy }
+        if llm {
+            // Model names, tool counts and sizes come from request and response bodies.
+            var approvalArguments = arguments
+            approvalArguments["includeBody"] = true
+            _ = try resolveSensitiveReadApproval(toolName: "capture_calculate", arguments: approvalArguments,
+                client: client, capability: .bodyRead,
+                mcpSessionID: context.headers[MCPNetworkConstants.sessionIDHeader.lowercased()],
+                reason: "Measure captured LLM requests locally; sizes, counts, model names and provider-reported token counts may be returned.")
+        }
         let revision = snapshotService.stateRevision
         let epoch = snapshotService.captureEpoch
         let policy = policyStore.policyRevision
-        let records = snapshotService.sourceSessionStore.sessions
+        var records = snapshotService.sourceSessionStore.sessions
         guard records.count <= 50_000 else { throw ArtifactAnalysisFailure.inputLimit }
+        let scannedRows = records.count
+        if llm {
+            // Only provider requests are parsed, within a fixed body budget.
+            records = records.filter { LLMExchangeParser.provider(method: $0.request.method, path: $0.request.path) != nil }
+            let bodyBytes = records.reduce(0) { $0 + ($1.request.bodyData?.count ?? 0) + ($1.response?.bodyData?.count ?? 0) }
+            guard bodyBytes <= 256 * 1_048_576 else { throw ArtifactAnalysisFailure.inputLimit }
+        }
         let serializer = disclosureSerializer
-        let needsStatus = query.kind == .groupCount || query.predicate?.fieldPointer == "/statusCode"
         let report = try await artifactWorker.perform {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+            let deadline = ContinuousClock.now.advanced(by: .seconds(llm ? 5 : 1))
+            @Sendable func row(_ record: SessionRecord) -> ArtifactJSONValue? {
+                if llm { return LLMExchangeParser.parse(record)?.calculationRow }
+                var members: [(String, ArtifactJSONValue)] = []
+                if needsStatus, let status = record.response?.statusCode {
+                    members.append(("statusCode", .number(String(status))))
+                }
+                if summaryField == "/durationMs", let duration = record.timing.duration {
+                    members.append(("durationMs", .number(String(Int64((duration * 1000).rounded())))))
+                }
+                if summaryField == "/responseBytes", let response = record.response,
+                   let bytes = response.bodySize ?? response.bodyData?.count {
+                    members.append(("responseBytes", .number(String(bytes))))
+                }
+                return .object(members)
+            }
+            if isTimeBuckets {
+                return try ArtifactCalculation.timeBuckets(source: records, query: query, start: start, end: end,
+                                                           bucketSeconds: bucketSeconds, deadline: deadline) { record in
+                    guard MCPSessionSnapshotService.matchesFilter(record, filter: filter, disclosure: serializer),
+                          let value = row(record) else { return nil }
+                    return (record.timing.startedAt, value)
+                }
+            }
             return try ArtifactCalculation.analyze(source: records, query: query, deadline: deadline) { record in
                 guard MCPSessionSnapshotService.matchesFilter(record, filter: filter, disclosure: serializer) else { return nil }
-                if needsStatus, let status = record.response?.statusCode {
-                    return .object([("statusCode", .number(String(status)))])
-                }
-                return .object([])
+                return row(record)
             }
         }
         guard let current = clientRegistry.client(id: client.id), current.credentialState == .active,
               current.credentialGeneration == client.credentialGeneration, current.assignedProfileID == client.assignedProfileID,
-              policy == policyStore.policyRevision, policyEvaluator.effectiveAllows(capability: .sessionSearch, client: current)
+              policy == policyStore.policyRevision, policyEvaluator.effectiveAllows(capability: .sessionSearch, client: current),
+              !llm || policyEvaluator.effectiveAllows(capability: .bodyRead, client: current)
         else { throw ArtifactAnalysisFailure.sourceUnavailable }
         guard epoch == snapshotService.captureEpoch else {
             MCPLog.protocolLog.notice("""
                 Filtered calculation abandoned: capture changed during evaluation \
-                scannedRows=\(records.count, privacy: .public)
+                scannedRows=\(scannedRows, privacy: .public)
                 """)
             throw ArtifactAnalysisFailure.sourceChanged
         }
         var payload = try jsonObject(from: encoder.encode(report))
-        payload["filter"] = scope
+        if let handleID { payload["resultHandle"] = handleID } else { payload["filter"] = scope }
         payload["captureEpoch"] = epoch.rawValue
         payload["stateRevision"] = revision
-        payload["scannedRows"] = records.count
+        payload["scannedRows"] = scannedRows
         payload["snapshotSemantics"] = "retained_sessions_at_revision"
+        if llm {
+            payload["dataset"] = "llmExchanges"
+            payload["measurement"] = "Byte and count fields are measured from captured bodies. reported* fields are copied from the provider's usage report and are not verified; providers count cached input differently, so compare them within one provider."
+        }
         if let reset = snapshotService.epochMetadata.lastEpochChangeAt, start <= reset {
             payload["historyChangedSinceWindowStart"] = true
         }
@@ -2540,7 +2861,7 @@ final class MCPProtocolService {
         }
         guard try JSONSerialization.data(withJSONObject: payload).count <= 16_384 else { throw ArtifactAnalysisFailure.outputLimit }
         MCPLog.protocolLog.info("""
-            Filtered calculation scannedRows=\(records.count, privacy: .public) \
+            Filtered calculation scannedRows=\(scannedRows, privacy: .public) \
             matchedRows=\(report.filteredRows ?? report.rows, privacy: .public) \
             possibleGap=\(payload["possibleCaptureGap"] != nil, privacy: .public) \
             historyTrimmed=\(payload["historyTrimmed"] != nil, privacy: .public)
@@ -2551,7 +2872,13 @@ final class MCPProtocolService {
     private func captureCalculateTool(id: Any?, arguments: [String: Any], client: MCPClientRecord,
                                       context: RequestContext) async -> [String: Any] {
         do {
-            if arguments["filter"] != nil { return try await filteredCalculation(id: id, arguments: arguments, client: client) }
+            if arguments["filter"] != nil || arguments["resultHandle"] != nil {
+                return try await filteredCalculation(id: id, arguments: arguments, client: client, context: context)
+            }
+            if arguments["dataset"] as? String == "llmExchanges" {
+                throw MCPStructuredError(code: .malformedRequest,
+                    message: "The llmExchanges dataset takes a filter time window or a resultHandle, not sessionIDs.")
+            }
             let allowed: Set<String> = ["sessionIDs", "dataset", "selectionPointer", "operation", "operations", "approval"]
             let hasSingle = arguments["operation"] != nil
             let hasBatch = arguments["operations"] != nil
@@ -3153,6 +3480,17 @@ final class MCPProtocolService {
             }
         }
         return transformed
+    }
+
+    private func resolveRetainedResult(_ handle: String, client: MCPClientRecord) throws -> Set<UUID> {
+        let members = try resultHandles.resolve(handle, client: client,
+            policyRevision: policyStore.policyRevision, captureEpoch: snapshotService.captureEpoch)
+        // Retention does not advance the capture epoch. Never silently recount only survivors.
+        guard members.allSatisfy({ snapshotService.sourceRevision(for: $0) != nil }) else {
+            resultHandles.invalidate(handle)
+            throw MCPResultHandleStore.Failure.captureChanged
+        }
+        return members
     }
 
     private func mediaSummaryTool(
@@ -4020,16 +4358,37 @@ final class MCPProtocolService {
         }
     }
 
-    private func llmInspectionTool(id: Any?, name: String, arguments: [String: Any]) -> [String: Any] {
+    private func llmInspectionTool(id: Any?, name: String, arguments: [String: Any], client: MCPClientRecord, context: RequestContext) async -> [String: Any] {
         do {
             switch name {
             case "llm_stream_inspection":
                 let sessionIDs = uuidArray(arguments["sessionIDs"])
                 let canaries = stringArray(arguments["configuredCanaries"])
-                let reports = try llmInspectionService.llmStreamInspection(
-                    sessionIDs: sessionIDs, configuredCanaries: canaries,
-                    policyRevision: policyStore.policyRevision
-                )
+                let projection: MCPLLMInspectionService.Projection
+                if let raw = arguments["projection"] {
+                    guard let name = raw as? String, let parsed = MCPLLMInspectionService.Projection(rawValue: name) else {
+                        throw MCPStructuredError(code: .malformedRequest, message: "projection must be summary or full.")
+                    }
+                    projection = parsed
+                } else {
+                    projection = .summary
+                }
+                if projection == .full {
+                    // Streamed text and tool arguments are body content.
+                    var approvalArguments = arguments
+                    approvalArguments["includeBody"] = true
+                    _ = try resolveSensitiveReadApproval(toolName: "llm_stream_inspection", arguments: approvalArguments,
+                        client: client, capability: .bodyRead,
+                        mcpSessionID: context.headers[MCPNetworkConstants.sessionIDHeader.lowercased()],
+                        reason: "Return streamed LLM text, deltas and tool-call arguments from captured responses.")
+                }
+                // Stream and request bodies are parsed on the analysis worker, off the main actor.
+                let candidates = llmInspectionService.streamCandidates(sessionIDs: sessionIDs)
+                let disclosure = llmInspectionService.disclosure(policyRevision: policyStore.policyRevision)
+                let reports = try await artifactWorker.perform {
+                    MCPLLMInspectionService.reports(for: candidates, configuredCanaries: canaries,
+                                                    projection: projection, disclosure: disclosure)
+                }
                 return toolStructuredResult(id: id, payload: try encodedArrayObject(reports, key: "reports"))
             case "propose_llm_stream_fault":
                 let faultName = try requiredString(arguments["name"], name: "name")
@@ -4048,8 +4407,154 @@ final class MCPProtocolService {
             }
         } catch let error as MCPStructuredError {
             return structuredErrorJSONRPC(id: id, error: error)
+        } catch let error as ArtifactAnalysisFailure {
+            return artifactAnalysisError(id: id, error: error)
         } catch {
             return MCPHTTPResponse.jsonRPCObject(id: id, error: (-32002, "LLM stream operation failed."))
+        }
+    }
+
+    static func llmConversationAuditSchema() -> [String: Any] {
+        let filter: [String: Any] = [
+            "type": "object",
+            "properties": ["startedAfter": ["type": "string", "format": "date-time"],
+                           "startedBefore": ["type": "string", "format": "date-time"],
+                           "method": ["type": "string"], "domain": ["type": "string"], "path": ["type": "string"]],
+            "required": ["startedAfter", "startedBefore"],
+            "additionalProperties": false
+        ]
+        return [
+            "type": "object",
+            "properties": [
+                "filter": filter,
+                "resultHandle": ["type": "string", "maxLength": 64],
+                "sessionIDs": ["type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true,
+                               "items": ["type": "string", "format": "uuid"]],
+                "findingLimit": ["type": "integer", "minimum": 1, "maximum": 25, "description": "Default 10."],
+                "includeTimeline": ["type": "boolean", "description": "Turn-by-turn sizes for the largest conversation."],
+                "approval": ["type": "object"]
+            ],
+            "oneOf": [["required": ["filter"]], ["required": ["resultHandle"]], ["required": ["sessionIDs"]]],
+            "additionalProperties": false
+        ]
+    }
+
+    /// Reads request bodies of the selected LLM provider requests on the analysis worker and reports
+    /// conversations and findings. Never returns prompt or tool content.
+    private func llmConversationAuditTool(id: Any?, arguments: [String: Any], client: MCPClientRecord,
+                                          context: RequestContext) async -> [String: Any] {
+        do {
+            let selectors = ["filter", "resultHandle", "sessionIDs"].filter { arguments[$0] != nil }
+            guard Set(arguments.keys).isSubset(of: ["filter", "resultHandle", "sessionIDs", "findingLimit", "includeTimeline", "approval"]),
+                  selectors.count == 1 else {
+                throw MCPStructuredError(code: .malformedRequest,
+                    message: "Supply exactly one of filter (with startedAfter and startedBefore), resultHandle or sessionIDs.")
+            }
+            var findingLimit = 10
+            if let raw = arguments["findingLimit"] {
+                guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      number.doubleValue == Double(number.intValue), (1...25).contains(number.intValue) else {
+                    throw MCPStructuredError(code: .malformedRequest, message: "findingLimit must be a whole number from 1 to 25.")
+                }
+                findingLimit = number.intValue
+            }
+            if let raw = arguments["includeTimeline"], !(raw is Bool) {
+                throw MCPStructuredError(code: .malformedRequest, message: "includeTimeline must be true or false.")
+            }
+            let includeTimeline = arguments["includeTimeline"] as? Bool ?? false
+            let profile = try policyStore.resolvedProfile(for: client.assignedProfileID)
+
+            var filter = MCPSessionSnapshotService.ListFilter()
+            var scope: [String: Any] = [:]
+            if let raw = arguments["filter"] {
+                guard let window = raw as? [String: String],
+                      Set(window.keys).isSubset(of: ["method", "domain", "path", "startedAfter", "startedBefore"]),
+                      window.values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.utf8.count <= 512 }),
+                      let parsed = sessionsSearchFilter(arguments: window), let after = parsed.startedAfter,
+                      let before = parsed.startedBefore, after <= before else {
+                    throw MCPStructuredError(code: .malformedRequest, message: "filter needs startedAfter and startedBefore, with optional method, domain and path.")
+                }
+                var fields: Set<MCPPolicyFieldClass> = [.timestamps]
+                if parsed.pathContains != nil { fields.insert(.sanitizedPath) }
+                if parsed.domain != nil { fields.insert(.sanitizedHost) }
+                if parsed.method != nil { fields.insert(.method) }
+                guard fields.isSubset(of: profile.allowedFieldClasses) else {
+                    throw MCPStructuredError(code: .policyDenied, message: "Profile does not grant the selected filter fields.")
+                }
+                filter = parsed
+                scope["filter"] = window
+            } else if let raw = arguments["resultHandle"] {
+                guard let handle = raw as? String, handle.utf8.count <= 64 else { throw ArtifactAnalysisFailure.malformedRequest }
+                do {
+                    filter.sessionIDs = try resolveRetainedResult(handle, client: client)
+                } catch let failure as MCPResultHandleStore.Failure {
+                    throw MCPResultHandleStore.structuredError(failure)
+                }
+                scope["resultHandle"] = handle
+            } else {
+                guard let strings = arguments["sessionIDs"] as? [String], (1...256).contains(strings.count),
+                      Set(strings).count == strings.count else { throw ArtifactAnalysisFailure.malformedRequest }
+                let ids = strings.compactMap(UUID.init(uuidString:))
+                guard ids.count == strings.count else { throw ArtifactAnalysisFailure.malformedRequest }
+                filter.sessionIDs = Set(ids)
+                scope["sessionIDs"] = strings.count
+            }
+
+            guard !artifactWorker.busy else { throw ArtifactAnalysisFailure.busy }
+            var approvalArguments = arguments
+            approvalArguments["includeBody"] = true
+            _ = try resolveSensitiveReadApproval(toolName: "llm_conversation_audit", arguments: approvalArguments,
+                client: client, capability: .bodyRead,
+                mcpSessionID: context.headers[MCPNetworkConstants.sessionIDHeader.lowercased()],
+                reason: "Measure captured LLM conversations locally; sizes, counts, tool names, model names and provider-reported token counts may be returned.")
+
+            let serializer = disclosureSerializer
+            let all = snapshotService.sourceSessionStore.sessions
+            guard all.count <= 50_000 else { throw ArtifactAnalysisFailure.inputLimit }
+            // Only provider requests and small JSON POSTs (possible MCP calls, for L8) are read, so only
+            // they count toward the body budget; a large download in the same window does not.
+            let selected = all.filter { record in
+                guard MCPSessionSnapshotService.matchesFilter(record, filter: filter, disclosure: serializer) else { return false }
+                if LLMExchangeParser.provider(method: record.request.method, path: record.request.path) != nil { return true }
+                guard record.request.method.caseInsensitiveCompare("POST") == .orderedSame,
+                      let body = record.request.bodyData else { return false }
+                return body.count <= 65_536 && body.first == UInt8(ascii: "{")
+            }
+            let bodyBytes = selected.reduce(0) { $0 + ($1.request.bodyData?.count ?? 0) + ($1.response?.bodyData?.count ?? 0) }
+            guard bodyBytes <= LLMConversationAudit.maximumBodyBytes else { throw ArtifactAnalysisFailure.inputLimit }
+            let labelsEndpoints = [.sanitizedHost, .sanitizedPath].allSatisfy { profile.allowedFieldClasses.contains($0) }
+            var endpointLabel: (@Sendable (SessionRecord) -> String?)?
+            if labelsEndpoints {
+                endpointLabel = { record in
+                    serializer.sanitizedHost(record.request.host) + serializer.sanitizedPath(record.request.path)
+                }
+            }
+            let options = LLMConversationAudit.Options(findingLimit: findingLimit, includeTimeline: includeTimeline,
+                                                       endpointLabel: endpointLabel)
+            let epoch = snapshotService.captureEpoch
+            let policy = policyStore.policyRevision
+            let report = try await artifactWorker.perform {
+                try LLMConversationAudit.analyze(selected, options: options, deadline: ContinuousClock.now.advanced(by: .seconds(5)))
+            }
+            guard let current = clientRegistry.client(id: client.id), current.credentialState == .active,
+                  current.credentialGeneration == client.credentialGeneration, current.assignedProfileID == client.assignedProfileID,
+                  policy == policyStore.policyRevision, policyEvaluator.effectiveAllows(capability: .bodyRead, client: current)
+            else { throw ArtifactAnalysisFailure.sourceUnavailable }
+            guard epoch == snapshotService.captureEpoch else { throw ArtifactAnalysisFailure.sourceChanged }
+            var payload = try jsonObject(from: encoder.encode(report))
+            payload.merge(scope) { current, _ in current }
+            payload["scannedSessions"] = selected.count
+            payload["captureEpoch"] = epoch.rawValue
+            payload["policyRevision"] = policy.rawValue
+            guard try JSONSerialization.data(withJSONObject: payload).count <= 32_768 else {
+                throw MCPStructuredError(code: .malformedRequest,
+                    message: "The audit exceeds the 32 KiB response budget; narrow the window, lower findingLimit or omit includeTimeline.")
+            }
+            return toolStructuredResult(id: id, payload: payload)
+        } catch let error as MCPStructuredError {
+            return structuredErrorJSONRPC(id: id, error: error)
+        } catch {
+            return artifactAnalysisError(id: id, error: error)
         }
     }
 
@@ -5496,7 +6001,7 @@ final class MCPProtocolService {
     }
 
     private func toolDescriptor(name: String, description: String) -> [String: Any] {
-        let inputSchema: [String: Any]
+        var inputSchema: [String: Any]
         switch name {
         case "agent_toolset_status":
             inputSchema = ["type": "object", "additionalProperties": false]
@@ -5523,14 +6028,30 @@ final class MCPProtocolService {
                 "required": ["toolset"],
                 "additionalProperties": false
             ]
-        case "sessions_list":
+        case "tool_find":
             inputSchema = [
                 "type": "object",
-                "properties": sessionQueryProperties(),
+                "properties": [
+                    "query": ["type": "string", "minLength": 1, "maxLength": 200, "description": "Keywords; every keyword must match."],
+                    "toolset": ["type": "string", "enum": MCPToolset.allCases.map(\.rawValue)],
+                    "limit": ["type": "integer", "minimum": 1, "maximum": 10, "default": 5]
+                ],
+                "required": ["query"],
+                "additionalProperties": false
+            ]
+        case "sessions_list":
+            var properties = sessionQueryProperties()
+            properties["rowFormat"] = rowFormatSchema()
+            inputSchema = [
+                "type": "object",
+                "properties": properties,
                 "additionalProperties": false
             ]
         case "sessions_search":
             var properties = sessionQueryProperties()
+            properties["rowFormat"] = rowFormatSchema()
+            properties["retainResult"] = ["type": "boolean", "description": "Return a resultHandle for all matches."]
+            properties["resultHandle"] = ["type": "string", "maxLength": 64]
             properties["method"] = ["type": "string", "description": "Exact HTTP method."]
             properties["hostCategory"] = [
                 "type": "string",
@@ -6933,12 +7454,15 @@ final class MCPProtocolService {
                 "required": ["graphID"],
                 "additionalProperties": false
             ]
+        case "llm_conversation_audit":
+            inputSchema = Self.llmConversationAuditSchema()
         case "llm_stream_inspection":
             inputSchema = [
                 "type": "object",
                 "properties": [
                     "sessionIDs": ["type": "array", "items": ["type": "string", "format": "uuid"]],
-                    "configuredCanaries": ["type": "array", "items": ["type": "string"], "description": "Known canary strings to check for leakage in streamed content."]
+                    "configuredCanaries": ["type": "array", "items": ["type": "string"], "description": "Known canary strings to check for leakage in streamed content."],
+                    "projection": ["type": "string", "enum": ["summary", "full"], "description": "Default summary: no deltas, text or tool arguments."]
                 ],
                 "additionalProperties": false
             ]
@@ -7335,6 +7859,11 @@ final class MCPProtocolService {
         default:
             inputSchema = ["type": "object", "additionalProperties": false]
         }
+        if MCPResultDigest.tools.contains(name) {
+            var properties = inputSchema["properties"] as? [String: Any] ?? [:]
+            properties[MCPResultDigest.argumentKey] = ["type": "string", "description": "Prior resultDigest."]
+            inputSchema["properties"] = properties
+        }
         var descriptor: [String: Any] = ["name": name, "description": description,
             "inputSchema": inputSchema, "outputSchema": ["type": "object"]]
         if let analysis = MCPCapabilitiesManifestBuilder.analysis(for: name),
@@ -7383,6 +7912,10 @@ final class MCPProtocolService {
         var properties = paginationProperties()
         properties["projection"] = projectionSchema()
         return properties
+    }
+
+    private func rowFormatSchema() -> [String: Any] {
+        ["type": "string", "enum": ["objects", "table"]]
     }
 
     private func projectionSchema() -> [String: Any] {

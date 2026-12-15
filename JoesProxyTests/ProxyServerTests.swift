@@ -2402,6 +2402,59 @@ final class ProxyServerTests: XCTestCase {
                         "candidateMs": candidate.ms, "candidateCorrect": candidateCounts == expected,
                         "baselineCalls": baselineCalls, "baselineBytes": baselineBytes, "baselineMs": baselineMs,
                         "baselineCorrect": pooled == expected])
+
+                    // 2b. Revision 35 reads over the same closed window; totals come from the harness record.
+                    let total = expected.values.reduce(0, +)
+                    var compactCalls = 0, compactBytes = 0
+                    func compact(_ name: String, _ arguments: [String: Any]) async throws -> [String: Any]? {
+                        let call = try await tool(name, arguments)
+                        compactCalls += 1
+                        compactBytes += call.bytes
+                        if let error = call.error { sink.fail("compact_read_error", "\(name): \(error)", cycle: cycle) }
+                        return call.payload
+                    }
+                    let bucketed = try await compact("capture_calculate", ["filter": scope, "dataset": "sessionMetadata",
+                        "selectionPointer": "", "operation": ["kind": "groupCount", "fieldPointer": "/startedAtBucket", "bucketSeconds": 60]])
+                    let buckets = (bucketed?["result"] as? [String: Any])?["timeBuckets"] as? [String: Any]
+                    let bucketTotal = (buckets?["counts"] as? [Int])?.reduce(0, +)
+                    if bucketTotal != total { sink.fail("time_bucket_total", "expected \(total), got \(String(describing: bucketTotal))", cycle: cycle) }
+
+                    let latency = try await compact("capture_calculate", ["filter": scope, "dataset": "sessionMetadata",
+                        "selectionPointer": "", "operation": ["kind": "numericSummary", "fieldPointer": "/durationMs", "percentiles": [50, 95, 99]]])
+                    let summary = latency?["result"] as? [String: Any]
+                    let quantiles = (summary?["percentiles"] as? [[String: Any]] ?? []).compactMap { ($0["value"] as? String).flatMap { Decimal(string: $0) } }
+                    if summary?["count"] as? Int != total || quantiles.count != 3 || quantiles != quantiles.sorted() {
+                        sink.fail("duration_percentiles", "count \(String(describing: summary?["count"])) of \(total), percentiles \(quantiles)", cycle: cycle)
+                    }
+
+                    var tableArguments: [String: Any] = scope
+                    tableArguments["limit"] = 50
+                    tableArguments["rowFormat"] = "table"
+                    tableArguments["retainResult"] = true
+                    let table = try await compact("sessions_search", tableArguments)
+                    let tableRows = (table?["rows"] as? [Any])?.count
+                    if tableRows != total { sink.fail("table_rows", "expected \(total), got \(String(describing: tableRows))", cycle: cycle) }
+                    if let handle = (table?["resultHandle"] as? [String: Any])?["id"] as? String {
+                        let recount = try await compact("capture_calculate", base.merging(["resultHandle": handle]) { _, new in new })
+                        let recountCounts = recount.flatMap(groupCounts)
+                        if recountCounts != expected {
+                            sink.fail("result_handle_counts", "expected \(expected), got \(String(describing: recountCounts))", cycle: cycle)
+                        }
+                    } else {
+                        sink.fail("result_handle_missing", "retainResult returned no handle", cycle: cycle)
+                    }
+
+                    let found = try await compact("tool_find", ["query": "har export", "limit": 3])
+                    if (found?["items"] as? [Any])?.isEmpty != false { sink.fail("tool_find_empty", "no match for har export", cycle: cycle) }
+
+                    let status = try await compact("agent_toolset_status", [:])
+                    if let digest = status?["resultDigest"] as? String {
+                        let repeated = try await compact("agent_toolset_status", ["ifResultDigest": digest])
+                        if repeated?["unchanged"] as? Bool != true { sink.fail("digest_unstable", "agent_toolset_status changed with no change", cycle: cycle) }
+                    } else {
+                        sink.fail("result_digest_missing", "agent_toolset_status returned no resultDigest", cycle: cycle)
+                    }
+                    sink.record("compact_reads", ["cycle": cycle, "sessions": total, "calls": compactCalls, "bytes": compactBytes])
                 }
 
                 // 3. The same filtered question while new traffic is arriving.

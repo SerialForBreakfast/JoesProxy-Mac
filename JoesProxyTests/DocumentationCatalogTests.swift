@@ -8,7 +8,7 @@ final class DocumentationCatalogTests: XCTestCase {
         let search = try catalog.execute(.init(operation: "search", query: "PAC"),
                                          source: "installed", appVersion: "test")
         XCTAssertTrue(search.entries.contains { $0.topic.id == "setup-ios" })
-        let guidance = try catalog.execute(.init(operation: "read", topic: "setup-ios", section: "p10"),
+        let guidance = try catalog.execute(.init(operation: "read", topic: "setup-ios", section: "automatic-proxy"),
                                            source: "installed", appVersion: "test")
         let text = guidance.entries.flatMap(\.sections).map(\.markdown).joined(separator: "\n")
         XCTAssertTrue(text.contains("optional direct fallback"))

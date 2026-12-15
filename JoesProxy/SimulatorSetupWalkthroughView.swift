@@ -1,188 +1,92 @@
+import AppKit
 import SwiftUI
 
+/// Walkthrough for routing an Xcode simulator's traffic through JoesProxy.
+/// Accessible from Help > Simulator Setup Guide.
+///
+/// One screen of four steps. Each row shows its own status from current evidence (the device
+/// list, the simulator's trust store, the system proxy controller and the routing test), so there
+/// is no separate status panel. The next step that needs the user opens automatically; any row can
+/// be opened to see its action, and each step keeps its manual Terminal fallback in a nested panel.
 struct SimulatorSetupWalkthroughView: View {
-    @State private var documentationLoaded = false
     @Binding var isPresented: Bool
     @ObservedObject var viewModel: SimulatorSetupViewModel
     @ObservedObject var systemProxyController: SystemProxyController
     let isProxyRunning: Bool
     let startProxy: () -> Void
 
-    @State private var stepCompletedAt: [Int: Date] = [:]
+    @State private var expandedStep: Int?
 
-    // MARK: - Sidebar helpers
+    enum Step: Int, CaseIterable {
+        case pickSimulator = 1, installCertificate, routeTraffic, testRouting
 
-    private var isDeviceSelected: Bool { viewModel.selectedDevice?.isSelectable == true }
-
-    private var selectedDeviceCertInstalled: Bool {
-        guard let device = viewModel.selectedDevice else { return false }
-        return viewModel.certInstallStatus(for: device) == .installed
-    }
-
-    private var isRoutingActive: Bool {
-        if case .active = systemProxyController.status { return true }
-        return false
-    }
-
-    private var isSimVerifyCaptured: Bool {
-        if case .captured = viewModel.verificationResult { return true }
-        return false
-    }
-
-    private var activeProxyAddress: String? {
-        if case .active(let host, let port, _) = systemProxyController.status {
-            return "\(host):\(port)"
-        }
-        return nil
-    }
-
-    private var sidebarSteps: [SidebarStep] {
-        [
-            SidebarStep(
-                id: 1,
-                icon: "iphone",
-                title: "Simulator Selected",
-                detail: viewModel.selectedDevice.map {
-                    "\($0.name) · \($0.runtimeName ?? $0.runtimeIdentifier)"
-                } ?? "Choose a booted simulator",
-                state: isDeviceSelected ? .done(stepCompletedAt[1]) : .pending
-            ),
-            SidebarStep(
-                id: 2,
-                icon: "lock.shield.fill",
-                title: "Root CA Installed",
-                detail: selectedDeviceCertInstalled
-                    ? "Certificate trusted in simulator"
-                    : "Drag cert onto the simulator window",
-                state: {
-                    if selectedDeviceCertInstalled { return .done(stepCompletedAt[2]) }
-                    if case .installing = viewModel.installState { return .inProgress("Installing…") }
-                    return .pending
-                }()
-            ),
-            SidebarStep(
-                id: 3,
-                icon: "globe",
-                title: "Routing Active",
-                detail: activeProxyAddress.map { "JoesProxy at \($0)" }
-                    ?? "Enable system proxy in Step 3",
-                state: {
-                    if isRoutingActive { return .done(stepCompletedAt[3]) }
-                    if viewModel.isSystemProxyRoutingEnabled {
-                        return .inProgress(isProxyRunning ? "Activating…" : "Start the proxy")
-                    }
-                    return .pending
-                }()
-            ),
-            SidebarStep(
-                id: 4,
-                icon: "antenna.radiowaves.left.and.right",
-                title: "Traffic Verified",
-                detail: isSimVerifyCaptured
-                    ? "Request from simulator seen"
-                    : "Run the routing test in Step 4",
-                state: {
-                    switch viewModel.verificationResult {
-                    case .captured:              return .done(stepCompletedAt[4])
-                    case .openingURL:            return .inProgress("Testing…")
-                    case .noTrafficDetected,
-                         .commandFailed:         return .attention("No traffic")
-                    case .ready:                 return .pending
-                    }
-                }()
-            )
-        ]
-    }
-
-    // MARK: - Step status
-
-    private var selectStatus: WalkthroughStepStatus {
-        viewModel.selectedDevice?.isSelectable == true ? .done("Selected") : .todo
-    }
-
-    private var certStatus: WalkthroughStepStatus {
-        if case .installing = viewModel.installState { return .inProgress("Installing…") }
-        guard let device = viewModel.selectedDevice else { return .todo }
-        switch viewModel.certInstallStatus(for: device) {
-        case .installed: return .done("Installed")
-        case .notInstalled: return .attention("Not installed")
-        case .unknown, .none: return .todo
-        }
-    }
-
-    private var routeStatus: WalkthroughStepStatus {
-        switch systemProxyController.status {
-        case .active: return .done("Active")
-        case .failed: return .attention("Failed")
-        case .inactive:
-            if viewModel.isSystemProxyRoutingEnabled {
-                return isProxyRunning ? .inProgress("Activating…") : .inProgress("Start proxy")
+        var title: String {
+            switch self {
+            case .pickSimulator: "Pick a simulator"
+            case .installCertificate: "Install the certificate"
+            case .routeTraffic: "Route traffic"
+            case .testRouting: "Test routing"
             }
-            return .todo
+        }
+
+        var summary: String {
+            switch self {
+            case .pickSimulator: "Choose the booted simulator to set up."
+            case .installCertificate: "Add the JoesProxy Root CA so HTTPS can be inspected."
+            case .routeTraffic: "Point this Mac's proxy, which the Simulator uses, at JoesProxy."
+            case .testRouting: "Open a test page in the simulator and watch for its request."
+            }
         }
     }
-
-    private var verifyStatus: WalkthroughStepStatus {
-        switch viewModel.verificationResult {
-        case .captured: return .done("Captured")
-        case .openingURL: return .inProgress("Testing…")
-        case .noTrafficDetected: return .attention("No traffic")
-        case .commandFailed: return .attention("Command failed")
-        case .ready: return .todo
-        }
-    }
-
-    // MARK: - Body
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
+            DeviceSetupProgressHeader(
+                title: "Simulator Setup",
+                purpose: "Route a simulator's traffic through JoesProxy so you can inspect it.",
+                states: Step.allCases.map(state),
+                nextStepTitle: nextStep?.title
+            )
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    headerSection
-                    simulatorSelectionSection
-                    certificateSection
-                    routingSection
-                    verificationSection
-                    limitationsSection
+                VStack(alignment: .leading, spacing: 14) {
+                    DeviceSetupStepList {
+                        ForEach(Step.allCases, id: \.self) { step in
+                            if step != .pickSimulator { Divider() }
+                            DeviceSetupStepRow(
+                                number: step.rawValue,
+                                title: step.title,
+                                summary: step.summary,
+                                state: state(step),
+                                isExpanded: expansion(step)
+                            ) {
+                                details(step)
+                            }
+                        }
+                    }
+                    DisclosureGroup("Troubleshooting") { troubleshootingContent }
+                        .accessibilityIdentifier("simulatorSetupTroubleshooting")
                 }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 8)
             }
             .accessibilityIdentifier("simulatorSetupGuide")
-
-            Divider()
-
-            SetupProgressSidebar(title: "Setup Status", steps: sidebarSteps)
-                .frame(width: 210)
         }
+        .deviceSetupSheetSize()
         .alert("Route system proxy through JoesProxy?", isPresented: $viewModel.pendingRoutingConsent) {
             Button("Cancel", role: .cancel) { viewModel.cancelRoutingConsent() }
             Button("Enable") { viewModel.confirmRoutingConsent() }
         } message: {
             Text(viewModel.systemProxyConsentMessage)
         }
-        .frame(minWidth: 780, maxWidth: .infinity, minHeight: 580, maxHeight: .infinity)
-        .joesProxyResizableWorkspaceSheet(minWidth: 780, minHeight: 580)
-        .opacity(documentationLoaded ? 1 : 0)
-        .loadHelpDocumentation { documentationLoaded = true }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    viewModel.refreshDevices()
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-            }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Done") {
-                    isPresented = false
-                }
+                Button("Done") { isPresented = false }
             }
         }
         .onAppear {
             if case .idle = viewModel.discoveryState {
                 viewModel.refreshDevices()
             }
+            expandedStep = nextStep?.rawValue
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // The user drags the cert onto the Simulator (leaving JoesProxy), accepts the install,
@@ -190,173 +94,165 @@ struct SimulatorSetupWalkthroughView: View {
             // JoesProxy regains focus to flip "not detected" → "installed".
             viewModel.refreshCertInstallStatuses()
         }
-        .onChange(of: isDeviceSelected) { _, selected in
-            if selected { stepCompletedAt[1] = stepCompletedAt[1] ?? Date() }
-        }
-        .onChange(of: selectedDeviceCertInstalled) { _, installed in
-            if installed { stepCompletedAt[2] = stepCompletedAt[2] ?? Date() }
-        }
-        .onChange(of: isRoutingActive) { _, active in
-            if active { stepCompletedAt[3] = stepCompletedAt[3] ?? Date() }
-        }
-        .onChange(of: isSimVerifyCaptured) { _, captured in
-            if captured { stepCompletedAt[4] = stepCompletedAt[4] ?? Date() }
+        .onChange(of: Step.allCases.map { state($0).isDone }) { _, _ in
+            // When the open step is finished, move on to the next one that needs the user.
+            if let expandedStep, let step = Step(rawValue: expandedStep), state(step).isDone {
+                self.expandedStep = nextStep?.rawValue
+            }
         }
     }
 
-    private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Simulator Setup")
-                .font(.title)
-                .fontWeight(.semibold)
-            Text(HelpDocumentation.text("setup-simulator", section: "p1"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    // MARK: - State
+
+    private var nextStep: Step? {
+        Step.allCases.first { !state($0).isDone }
+    }
+
+    func state(_ step: Step) -> DeviceSetupStepState {
+        switch step {
+        case .pickSimulator:
+            if let device = viewModel.selectedDevice, device.isSelectable {
+                return device.isBooted ? .verified("Selected") : .needsAttention("Not booted")
+            }
+            switch viewModel.discoveryState {
+            case .idle, .loading: return .working("Loading…")
+            case .failed(let message):
+                return .needsAttention(SimulatorSetupViewModel.isSandboxError(message) ? "Use Terminal" : "Can't list")
+            case .loaded:
+                if viewModel.devices.isEmpty { return .needsAttention("None found") }
+                if viewModel.bootedFilterHidesDevices { return .needsAttention("None booted") }
+                return .toDo
+            }
+        case .installCertificate:
+            if case .installing = viewModel.installState { return .working("Installing…") }
+            guard let device = viewModel.selectedDevice, device.isBooted else { return .toDo }
+            switch viewModel.certInstallStatus(for: device) {
+            case .installed?:
+                return .verified("Installed")
+            case .notInstalled?:
+                switch viewModel.installState {
+                case .failed: return .needsAttention("Install failed")
+                case .succeeded: return .needsAttention("Not detected")
+                case .idle, .installing: return .toDo
+                }
+            case .unknown?:
+                return .needsAttention("Status unknown")
+            case nil:
+                if case .failed = viewModel.installState { return .needsAttention("Install failed") }
+                return .toDo
+            }
+        case .routeTraffic:
+            switch systemProxyController.status {
+            case .active: return .verified("Active")
+            case .failed: return .needsAttention("Failed")
+            case .inactive:
+                guard viewModel.isSystemProxyRoutingEnabled else { return .toDo }
+                return isProxyRunning ? .working("Turning on…") : .needsAttention("Start the proxy")
+            }
+        case .testRouting:
+            switch viewModel.verificationResult {
+            case .ready: return .toDo
+            case .openingURL: return .working("Testing…")
+            case .captured: return .verified("Traffic seen")
+            case .noTrafficDetected: return .needsAttention("No traffic yet")
+            case .commandFailed(let message):
+                return .needsAttention(SimulatorSetupViewModel.isSandboxError(message) ? "Use Terminal" : "Test failed")
+            }
         }
     }
 
-    // MARK: - Step card
+    private func expansion(_ step: Step) -> Binding<Bool> {
+        Binding(get: { expandedStep == step.rawValue },
+                set: { expandedStep = $0 ? step.rawValue : nil })
+    }
+
+    // MARK: - Details
 
     @ViewBuilder
-    private func stepCard<Content: View>(
-        _ number: Int,
-        _ title: String,
-        status: WalkthroughStepStatus,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        walkthroughStepCard(number, title, status: status, content: content)
+    private func details(_ step: Step) -> some View {
+        switch step {
+        case .pickSimulator: pickDetails
+        case .installCertificate: certificateDetails
+        case .routeTraffic: routingDetails
+        case .testRouting: testDetails
+        }
     }
 
-    // MARK: - Step 1: Select Simulator
+    // MARK: Step 1: Pick a simulator
 
-    private var simulatorSelectionSection: some View {
-        stepCard(1, "Select Simulator", status: selectStatus) {
+    private var pickDetails: some View {
+        VStack(alignment: .leading, spacing: 10) {
             switch viewModel.discoveryState {
             case .idle, .loading:
-                labelProgress("Loading simulators…")
+                progressLine("Loading simulators…")
             case .failed(let message):
-                VStack(alignment: .leading, spacing: 10) {
-                    statusMessage(
-                        title: SimulatorSetupViewModel.isSandboxError(message)
-                            ? "Simulator discovery requires Terminal"
-                            : "Simulator discovery failed",
-                        detail: SimulatorSetupViewModel.isSandboxError(message)
-                            ? "JoesProxy cannot run xcrun simctl inside the macOS App Sandbox. Run the list command in Terminal, then paste a booted simulator UDID below."
-                            : message,
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-
-                    if SimulatorSetupViewModel.isSandboxError(message) {
-                        manualSimulatorSelectionSection
-                    }
-                }
+                warningLine(SimulatorSetupViewModel.isSandboxError(message)
+                            ? "JoesProxy can't run simctl inside the App Sandbox. Pick a simulator by UDID below."
+                            : message)
             case .loaded:
                 Toggle("Show booted simulators only", isOn: $viewModel.showBootedOnly)
                     .accessibilityIdentifier("simulatorSetupBootedOnlyToggle")
-
                 if viewModel.devices.isEmpty {
-                    statusMessage(
-                        title: "No simulators found",
-                        detail: "Open Xcode and install at least one iOS, tvOS, or visionOS simulator runtime, then refresh.",
-                        systemImage: "iphone.slash"
-                    )
+                    warningLine("No simulators found. Install a simulator runtime in Xcode, then refresh.")
                 } else if viewModel.bootedFilterHidesDevices {
-                    statusMessage(
-                        title: "No booted simulators",
-                        detail: "Boot a simulator (open it in Xcode or Simulator.app), or turn off \"Show booted simulators only\" to pick one to boot.",
-                        systemImage: "iphone.slash"
-                    )
+                    warningLine("No simulator is booted. Open one in Simulator, then refresh.")
                 } else {
-                    ForEach(viewModel.devicesByPlatform, id: \.platform) { group in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(group.platform.title)
-                                .font(.headline)
-                            ForEach(group.devices) { device in
-                                simulatorRow(device)
-                            }
-                        }
-                    }
+                    deviceList
                 }
+            }
+
+            if let device = viewModel.selectedDevice, device.isSelectable, !device.isBooted {
+                SetupNote(text: "Boot \(device.name) in Simulator, then refresh.",
+                          systemImage: "exclamationmark.triangle")
+            }
+
+            Button {
+                viewModel.refreshDevices()
+            } label: {
+                Label("Refresh List", systemImage: "arrow.clockwise")
+            }
+            .disabled(viewModel.discoveryState == .loading)
+            .accessibilityIdentifier("simulatorSetupRefreshButton")
+
+            if case .failed = viewModel.discoveryState {
+                manualSelection
             }
         }
     }
 
-    private var manualSimulatorSelectionSection: some View {
-        DisclosureGroup("Select manually by UDID") {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(HelpDocumentation.text("setup-simulator", section: "p2"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                copyableTextRow(
-                    title: "List simulators",
-                    value: viewModel.simulatorListCommandText,
-                    copyIdentifier: "simulatorSetupListDevicesCopyButton"
-                )
-
-                HStack(spacing: 8) {
-                    TextField("Simulator UDID", text: $viewModel.manualSimulatorUDID)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("simulatorSetupManualUDIDField")
-
-                    Button {
-                        viewModel.selectManualSimulator()
-                    } label: {
-                        Label("Select", systemImage: "checkmark.circle")
+    private var deviceList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(viewModel.devicesByPlatform, id: \.platform) { group in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(group.platform.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(group.devices) { device in
+                        simulatorRow(device)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("simulatorSetupSelectManualUDIDButton")
-                }
-
-                if let error = viewModel.manualSimulatorSelectionError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .accessibilityIdentifier("simulatorSetupManualUDIDError")
-                }
-
-                if let selectedDevice = viewModel.selectedDevice {
-                    Label("Selected \(selectedDevice.udid)", systemImage: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                        .accessibilityIdentifier("simulatorSetupManualUDIDSelected")
                 }
             }
-            .padding(.top, 4)
         }
-        .accessibilityIdentifier("simulatorSetupManualUDIDDisclosure")
     }
 
     private func simulatorRow(_ device: SimulatorDevice) -> some View {
-        Button {
+        let isSelected = viewModel.selectedDeviceID == device.id
+        return Button {
             guard device.isSelectable else { return }
             viewModel.selectedDeviceID = device.id
         } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: viewModel.selectedDeviceID == device.id ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(viewModel.selectedDeviceID == device.id ? .blue : .secondary)
-                    .frame(width: 18)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(device.name)
-                            .fontWeight(.medium)
-                        Text(device.state)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Text(device.runtimeName ?? device.runtimeIdentifier)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    Text("\(device.supportTier.title): \(device.supportTier.detail)")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.name)
+                        .fontWeight(.medium)
+                    Text("\(device.runtimeName ?? device.runtimeIdentifier) · \(device.state) · \(device.supportTier.title)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-
                     if !device.availability.isAvailable {
                         Text(device.availability.displayText)
                             .font(.caption)
@@ -364,122 +260,97 @@ struct SimulatorSetupWalkthroughView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-
-                Spacer()
-
-                certInstallIcon(for: device)
+                Spacer(minLength: 0)
             }
-            .padding(8)
-            .background(rowBackground(for: device))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!device.isSelectable)
+        .help(device.supportTier.detail)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("simulatorSetupDeviceRow-\(device.udid)")
     }
 
-    /// Compact, icon-only cert indicator on each device row. The worded, authoritative status for
-    /// the selected simulator lives in Step 2 to avoid duplication.
-    @ViewBuilder
-    private func certInstallIcon(for device: SimulatorDevice) -> some View {
-        if device.isBooted, let status = viewModel.certInstallStatus(for: device) {
-            switch status {
-            case .installed:
-                Image(systemName: "checkmark.seal.fill")
-                    .foregroundStyle(.green)
-                    .help("JoesProxy Root CA installed in this simulator")
-            case .notInstalled:
-                Image(systemName: "seal")
-                    .foregroundStyle(.orange)
-                    .help("JoesProxy Root CA not detected in this simulator")
-            case .unknown:
-                EmptyView()
-            }
-        }
-    }
-
-    private func rowBackground(for device: SimulatorDevice) -> Color {
-        if viewModel.selectedDeviceID == device.id {
-            return Color.accentColor.opacity(0.12)
-        }
-        return Color.secondary.opacity(0.08)
-    }
-
-    // MARK: - Step 2: Install Root CA
-
-    private var certificateSection: some View {
-        stepCard(2, "Install Root CA", status: certStatus) {
-            Text(HelpDocumentation.text("setup-simulator", section: "p3"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            certificateDragRow
-
-            selectedCertStatusRow
-
-            Label {
-                Text(viewModel.rootCertificateExpiryDescription)
-            } icon: {
-                Image(systemName: "calendar.badge.clock")
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .accessibilityIdentifier("simulatorSetupRootCAExpiry")
-
-            DisclosureGroup("Install manually (Terminal)") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(HelpDocumentation.text("setup-simulator", section: "p4"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    commandBlock(viewModel.installCommandText)
-
-                    HStack {
-                        Button {
-                            viewModel.installCertificateInSelectedSimulator()
-                        } label: {
-                            Label("Install CA in Selected Simulator", systemImage: "key.fill")
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!viewModel.canInstallCertificate)
-
-                        if let command = viewModel.installCommandText {
-                            copyButton(command)
-                        }
-                    }
-
-                    installStatusView
-
-                    Text(HelpDocumentation.text("setup-simulator", section: "p5"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+    private var manualSelection: some View {
+        DisclosureGroup("Select manually by UDID") {
+            VStack(alignment: .leading, spacing: 8) {
+                SetupNote(text: "Run this in Terminal and copy a booted simulator's UDID.")
+                copyableTextRow(
+                    title: "List simulators",
+                    value: viewModel.simulatorListCommandText,
+                    copyIdentifier: "simulatorSetupListDevicesCopyButton"
+                )
+                HStack(spacing: 8) {
+                    TextField("Simulator UDID", text: $viewModel.manualSimulatorUDID)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { viewModel.selectManualSimulator() }
+                        .accessibilityIdentifier("simulatorSetupManualUDIDField")
+                    Button("Select") { viewModel.selectManualSimulator() }
+                        .accessibilityIdentifier("simulatorSetupSelectManualUDIDButton")
                 }
-                .padding(.top, 4)
+                if let error = viewModel.manualSimulatorSelectionError {
+                    warningLine(error)
+                        .accessibilityIdentifier("simulatorSetupManualUDIDError")
+                }
+                if let selectedDevice = viewModel.selectedDevice {
+                    Label("Selected \(selectedDevice.udid)", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("simulatorSetupManualUDIDSelected")
+                }
             }
-            .accessibilityIdentifier("simulatorSetupManualInstallDisclosure")
+            .padding(.top, 6)
+        }
+        .accessibilityIdentifier("simulatorSetupManualUDIDDisclosure")
+    }
+
+    // MARK: Step 2: Install the certificate
+
+    private var certificateDetails: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            certificateDragTile
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                certificateStatusNote
+                Spacer(minLength: 8)
+                Button {
+                    viewModel.refreshCertInstallStatuses()
+                } label: {
+                    Label("Recheck", systemImage: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .help("Read the simulator's trust store again.")
+                .accessibilityIdentifier("simulatorSetupRecheckCertButton")
+            }
+            SetupNote(text: viewModel.rootCertificateExpiryDescription, systemImage: "calendar.badge.clock")
+                .accessibilityIdentifier("simulatorSetupRootCAExpiry")
+            manualInstall
         }
     }
 
-    private var certificateDragRow: some View {
+    private var certificateDragTile: some View {
         HStack(spacing: 10) {
             Image(systemName: "doc.badge.gearshape")
-                .font(.system(size: 34))
+                .font(.title)
                 .foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text("JoesProxy Root CA.cer")
                     .fontWeight(.medium)
-                Text("Drag to Simulator")
+                Text("Drag onto the open Simulator window.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Spacer()
+            Spacer(minLength: 0)
             Image(systemName: "hand.draw")
                 .foregroundStyle(.secondary)
         }
         .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.secondary.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .frame(maxWidth: 360, alignment: .leading)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         .onDrag {
             viewModel.logCertificateDragInitiated()
             if let url = viewModel.rootCertificateDragURL() {
@@ -493,320 +364,274 @@ struct SimulatorSetupWalkthroughView: View {
         .accessibilityIdentifier("simulatorSetupCertificateDragIcon")
     }
 
-    private var selectedCertStatusRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            selectedCertStatusLabel
-            Spacer()
-            Button {
-                viewModel.refreshCertInstallStatuses()
-            } label: {
-                Label("Recheck", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("Re-read the simulator trust store to update the install status.")
-            .accessibilityIdentifier("simulatorSetupRecheckCertButton")
-        }
-    }
-
+    /// What the app knows about the selected simulator's trust store. The row label carries the
+    /// verdict; this line says where it came from and what happens next.
     @ViewBuilder
-    private var selectedCertStatusLabel: some View {
+    private var certificateStatusNote: some View {
         if case .installing = viewModel.installState {
-            labelProgress("Installing certificate…")
+            progressLine("Installing the certificate…")
         } else if let device = viewModel.selectedDevice {
-            switch viewModel.certInstallStatus(for: device) {
-            case .installed:
-                Label("\(device.name): Root CA installed", systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(.green)
-            case .notInstalled:
-                Label("\(device.name): Root CA not detected — drag the certificate above", systemImage: "seal")
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .unknown, .none:
-                if device.isBooted {
-                    Label("\(device.name): checking trust status…", systemImage: "hourglass")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("Boot the selected simulator to check its trust status.")
-                        .foregroundStyle(.secondary)
+            if !device.isBooted {
+                SetupNote(text: "Boot \(device.name) to check it.", systemImage: "exclamationmark.triangle")
+            } else {
+                switch viewModel.certInstallStatus(for: device) {
+                case .installed?:
+                    SetupNote(text: "Found in \(device.name)'s trust store.", systemImage: "checkmark.seal")
+                case .notInstalled?:
+                    SetupNote(text: "Not in \(device.name) yet. JoesProxy checks again when you come back to it.")
+                case .unknown(let reason)?:
+                    SetupNote(text: reason, systemImage: "questionmark.circle")
+                case nil:
+                    SetupNote(text: "Checking \(device.name)…", systemImage: "hourglass")
                 }
             }
         } else {
-            Text("Select a simulator in Step 1.")
-                .foregroundStyle(.secondary)
+            SetupNote(text: "Pick a simulator in step 1 first.")
         }
+    }
+
+    private var manualInstall: some View {
+        DisclosureGroup("Install manually (Terminal)") {
+            VStack(alignment: .leading, spacing: 8) {
+                SetupNote(text: "Runs simctl for the selected simulator. Then turn on full trust in Settings > General > About > Certificate Trust Settings.")
+                commandBlock(viewModel.installCommandText)
+                HStack {
+                    Button("Install in Selected Simulator") {
+                        viewModel.installCertificateInSelectedSimulator()
+                    }
+                    .disabled(!viewModel.canInstallCertificate)
+                    .accessibilityIdentifier("simulatorSetupInstallCertificateButton")
+                    if let command = viewModel.installCommandText {
+                        copyButton(command, label: "Copy Command")
+                    }
+                }
+                installResult
+            }
+            .padding(.top, 6)
+        }
+        .accessibilityIdentifier("simulatorSetupManualInstallDisclosure")
     }
 
     @ViewBuilder
-    private var installStatusView: some View {
+    private var installResult: some View {
         switch viewModel.installState {
         case .idle, .installing:
             EmptyView()
-        case .succeeded(let result):
-            statusMessage(title: "Certificate install command completed", detail: result.commandText, systemImage: "checkmark.circle.fill")
-        case .failed(let message, let fallbackCommand):
-            VStack(alignment: .leading, spacing: 8) {
-                statusMessage(
-                    title: SimulatorSetupViewModel.isSandboxError(message)
-                        ? "Certificate install requires Terminal"
-                        : "Certificate install failed",
-                    detail: SimulatorSetupViewModel.isSandboxError(message)
-                        ? "JoesProxy cannot run xcrun simctl inside the macOS App Sandbox. Copy the command above and run it in Terminal."
-                        : message,
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                if let fallbackCommand {
-                    commandBlock(fallbackCommand.commandText)
-                }
-            }
+        case .succeeded:
+            Label("The install command finished.", systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .failed(let message, _):
+            warningLine(SimulatorSetupViewModel.isSandboxError(message)
+                        ? "JoesProxy can't run simctl inside the App Sandbox. Copy the command and run it in Terminal."
+                        : message)
         }
     }
 
-    // MARK: - Step 3: Route Traffic
+    // MARK: Step 3: Route traffic
 
-    private var routingSection: some View {
-        stepCard(3, "Route Traffic Through JoesProxy", status: routeStatus) {
-            Text(HelpDocumentation.text("setup-simulator", section: "p6"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Toggle("Route macOS system proxy through JoesProxy while capturing", isOn: $viewModel.isSystemProxyRoutingEnabled)
+    private var routingDetails: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("Route this Mac's proxy through JoesProxy", isOn: $viewModel.isSystemProxyRoutingEnabled)
                 .accessibilityIdentifier("simulatorSetupSystemProxyToggle")
-
-            Text(viewModel.isSystemProxyStrictCapture ? Self.strictCaption : Self.failOpenCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            systemProxyStatusRow
-
+            SetupNote(text: (viewModel.isSystemProxyStrictCapture ? Self.strictCaption : Self.failOpenCaption)
+                      + " Turn it off to restore your previous settings.")
+            routingStatus
             DisclosureGroup("Configure manually") {
-                VStack(alignment: .leading, spacing: 8) {
-                    instructionStep(1, "Open System Settings > Network > your connection > Details > Proxies.")
-                    instructionStep(2, "Enable Web Proxy (HTTP) and Secure Web Proxy (HTTPS).")
-                    instructionStep(3, "Use server 127.0.0.1 and port \(viewModel.proxyPort) for both proxy entries.")
-                    instructionStep(4, "Restart Simulator if it was already running before proxy settings changed.")
-                }
-                .padding(.top, 4)
+                SetupInstructionList(steps: [
+                    "Open System Settings > Network > your connection > Details > Proxies.",
+                    "Turn on Web Proxy (HTTP) and Secure Web Proxy (HTTPS).",
+                    "Use server 127.0.0.1 and port \(String(viewModel.proxyPort)) for both.",
+                    "Restart Simulator if it was already open.",
+                ])
+                .padding(.top, 6)
             }
             .accessibilityIdentifier("simulatorSetupManualRoutingDisclosure")
         }
     }
 
-    private static let failOpenCaption = "Fails open: if JoesProxy stops unexpectedly, traffic falls back to a direct connection so your network keeps working."
-    private static let strictCaption = "Strict capture: if JoesProxy stops unexpectedly, internet won't work until you reopen JoesProxy or turn the proxy off in System Settings."
+    private static let failOpenCaption = "If JoesProxy stops, traffic goes direct so the network keeps working."
+    private static let strictCaption = "Strict capture: if JoesProxy stops, the internet stops until you reopen JoesProxy or turn the proxy off in System Settings."
 
     @ViewBuilder
-    private var systemProxyStatusRow: some View {
+    private var routingStatus: some View {
         switch systemProxyController.status {
         case .active(let host, let port, _):
-            VStack(alignment: .leading, spacing: 6) {
-                statusMessage(
-                    title: "Routing active",
-                    detail: "macOS and Simulator traffic now route through JoesProxy at \(host):\(port).",
-                    systemImage: "checkmark.circle.fill"
-                )
-                Text(HelpDocumentation.text("setup-simulator", section: "p7"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Label("Routing through JoesProxy at \(host):\(String(port)).", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            SetupNote(text: "A Simulator that was already open may need a restart to pick this up.")
         case .failed(let message):
-            statusMessage(
-                title: "Couldn't change the system proxy",
-                detail: message,
-                systemImage: "exclamationmark.triangle.fill"
-            )
+            warningLine("Couldn't change the system proxy: \(message)")
         case .inactive:
             if viewModel.isSystemProxyRoutingEnabled {
                 if isProxyRunning {
-                    labelProgress("Activating routing…")
+                    progressLine("Turning on routing…")
                 } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Routing is armed. Start the proxy to activate it.")
-                            .foregroundStyle(.secondary)
-                        Button {
-                            startProxy()
-                        } label: {
-                            Label("Start Proxy", systemImage: "play.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("simulatorSetupStartProxyButton")
+                    Button {
+                        startProxy()
+                    } label: {
+                        Label("Start Proxy", systemImage: "play.fill")
                     }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("simulatorSetupStartProxyButton")
+                    SetupNote(text: "Routing turns on when the proxy starts. MCP and CLI can't start it.")
                 }
-            } else {
-                Text(HelpDocumentation.text("setup-simulator", section: "p8"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
     }
 
-    // MARK: - Step 4: Verify
+    // MARK: Step 4: Test routing
 
-    private var verificationSection: some View {
-        stepCard(4, "Verify Routing", status: verifyStatus) {
-            Text(HelpDocumentation.text("setup-simulator", section: "p9"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button {
-                viewModel.verifySelectedSimulatorRouting()
-            } label: {
-                Label("Run Routing Test", systemImage: "checkmark.seal")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!viewModel.canVerifyRouting)
-
-            verificationStatusView
-
-            DisclosureGroup("Test manually") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(HelpDocumentation.text("setup-simulator", section: "p10"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    copyableTextRow(title: "Test URL", value: viewModel.verificationURLString, copyIdentifier: "simulatorSetupVerificationURLCopyButton")
-
-                    commandBlock(viewModel.verificationCommandText)
-                    if let command = viewModel.verificationCommandText {
-                        copyButton(command)
-                    }
+    private var testDetails: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    viewModel.verifySelectedSimulatorRouting()
+                } label: {
+                    Label(testButtonTitle, systemImage: "checkmark.seal")
                 }
-                .padding(.top, 4)
+                .buttonStyle(.borderedProminent)
+                .disabled(!viewModel.canVerifyRouting)
+                .accessibilityIdentifier("simulatorSetupRunRoutingTestButton")
+                if viewModel.selectedDevice == nil {
+                    SetupNote(text: "Pick a simulator in step 1 first.")
+                }
             }
-            .accessibilityIdentifier("simulatorSetupManualVerifyDisclosure")
+            testResult
+            manualTest
+        }
+    }
+
+    private var testButtonTitle: String {
+        switch viewModel.verificationResult {
+        case .ready, .openingURL: "Run Routing Test"
+        case .captured, .noTrafficDetected, .commandFailed: "Run Again"
         }
     }
 
     @ViewBuilder
-    private var verificationStatusView: some View {
+    private var testResult: some View {
         switch viewModel.verificationResult {
         case .ready:
-            EmptyView()
+            SetupNote(text: "Opens \(viewModel.verificationURLString) in the simulator and waits for the request.")
         case .openingURL:
-            labelProgress("Opening the test page and watching for traffic…")
+            progressLine("Opening the test page and watching for traffic…")
         case .captured:
-            statusMessage(title: "Captured", detail: "JoesProxy saw the Simulator's request to captive.apple.com.", systemImage: "checkmark.circle.fill")
+            Label("JoesProxy saw the simulator's request.", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            SetupNote(text: "This checks HTTP routing. HTTPS inspection needs the certificate from step 2.")
         case .noTrafficDetected:
-            statusMessage(
-                title: "No traffic detected yet",
-                detail: "A Simulator that was already running may need a few seconds or a restart to route through JoesProxy. Confirm Step 3 shows Active, then run the test again.",
-                systemImage: "exclamationmark.triangle.fill"
-            )
+            warningLine("No request arrived. Check that step 3 is Active, restart the Simulator if it was already open, then run again.")
         case .commandFailed(let message):
-            statusMessage(
-                title: SimulatorSetupViewModel.isSandboxError(message)
-                    ? "Routing verification requires Terminal"
-                    : "Command failed",
-                detail: SimulatorSetupViewModel.isSandboxError(message)
-                    ? "JoesProxy cannot open a URL in the simulator inside the macOS App Sandbox. Use the manual test below to trigger the verification request."
-                    : message,
-                systemImage: "exclamationmark.triangle.fill"
-            )
+            warningLine(SimulatorSetupViewModel.isSandboxError(message)
+                        ? "JoesProxy can't open URLs in the simulator from the App Sandbox. Use Test manually below."
+                        : message)
         }
     }
 
-    // MARK: - Limitations
-
-    private var limitationsSection: some View {
-        DisclosureGroup("Limitations") {
+    private var manualTest: some View {
+        DisclosureGroup("Test manually") {
             VStack(alignment: .leading, spacing: 8) {
-                bulletItem("This verifies HTTP routing; HTTPS inspection is a separate check.")
-                bulletItem("Apps with certificate pinning or custom networking may bypass proxy inspection.")
-                bulletItem("tvOS and visionOS simulator behavior should be verified on the specific runtime.")
+                SetupNote(text: "Open this URL in the simulator's Safari, or run the command. Then look for the request in JoesProxy.")
+                copyableTextRow(
+                    title: "Test URL",
+                    value: viewModel.verificationURLString,
+                    copyIdentifier: "simulatorSetupVerificationURLCopyButton"
+                )
+                commandBlock(viewModel.verificationCommandText)
+                if let command = viewModel.verificationCommandText {
+                    copyButton(command, label: "Copy Command")
+                }
             }
-            .padding(.top, 4)
+            .padding(.top, 6)
         }
-        .accessibilityIdentifier("simulatorSetupLimitationsDisclosure")
+        .accessibilityIdentifier("simulatorSetupManualVerifyDisclosure")
     }
 
-    // MARK: - Shared building blocks
+    // MARK: - Troubleshooting
 
-    private func labelProgress(_ text: String) -> some View {
+    private var troubleshootingContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            troubleshootingRow("No traffic in the test",
+                               "Step 3 must show Active. A Simulator opened before routing turned on may need a restart.")
+            troubleshootingRow("A message mentions the App Sandbox",
+                               "This build can't run simctl. Use the manual option inside each step and run it in Terminal.")
+            troubleshootingRow("Some apps never appear",
+                               "Apps that pin certificates or skip the system proxy can't be inspected. Check tvOS and visionOS on the exact runtime you use.")
+            troubleshootingRow("When you're done",
+                               "Turn off routing in step 3 to restore this Mac's previous proxy settings.")
+        }
+        .padding(.top, 6)
+    }
+
+    private func troubleshootingRow(_ issue: String, _ resolution: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(issue).fontWeight(.medium)
+            Text(resolution)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - Shared pieces
+
+    private func progressLine(_ text: String) -> some View {
         HStack(spacing: 8) {
             ProgressView()
                 .controlSize(.small)
+                .accessibilityHidden(true)
             Text(text)
                 .foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func warningLine(_ text: String) -> some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+        }
+        .font(.callout)
     }
 
     private func copyableTextRow(title: String, value: String, copyIdentifier: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption.weight(.semibold))
-
-                Spacer(minLength: 8)
-
-                Button("Copy") {
-                    viewModel.copyToPasteboard(value)
-                }
+                Text(value)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Copy") { viewModel.copyToPasteboard(value) }
                 .controlSize(.small)
                 .accessibilityLabel("Copy \(title)")
                 .accessibilityIdentifier(copyIdentifier)
-            }
-
-            Text(value)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(8)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func commandBlock(_ command: String?) -> some View {
-        Text(command ?? "Select a simulator to show the command.")
+        Text(command ?? "Pick a simulator to show the command.")
             .font(.system(.caption, design: .monospaced))
             .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
-            .background(Color.secondary.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func copyButton(_ text: String) -> some View {
+    private func copyButton(_ text: String, label: String) -> some View {
         Button {
             viewModel.copyToPasteboard(text)
         } label: {
-            Label("Copy", systemImage: "doc.on.doc")
-        }
-        .buttonStyle(.bordered)
-        .help("Copy command")
-    }
-
-    private func statusMessage(title: String, detail: String, systemImage: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: systemImage)
-                .foregroundStyle(systemImage == "checkmark.circle.fill" ? .green : .orange)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .fontWeight(.semibold)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func instructionStep(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("\(number).")
-                .fontWeight(.medium)
-                .frame(width: 20, alignment: .trailing)
-            Text(text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func bulletItem(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("\u{2022}")
-            Text(text)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Label(label, systemImage: "doc.on.doc")
         }
     }
 }

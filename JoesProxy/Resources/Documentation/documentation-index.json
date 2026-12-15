@@ -1438,7 +1438,7 @@
     {
       "id": "setup-ios",
       "title": "iOS setup guide",
-      "summary": "Automatic PAC URL and manual proxy setup, certificate trust, and device-routing verification.",
+      "summary": "One checklist: profile install, full trust, Wi-Fi proxy by Server and Port or PAC URL, saved confirmations, and device-routing verification.",
       "category": "setup",
       "keywords": [
         "iOS",
@@ -1447,7 +1447,10 @@
         "routing",
         "PAC",
         "Automatic",
-        "direct fallback"
+        "direct fallback",
+        "Server",
+        "Port",
+        "confirmation"
       ],
       "relatedTopics": [
         "setup",
@@ -1460,7 +1463,7 @@
     {
       "id": "setup-tvos",
       "title": "tvOS setup guide",
-      "summary": "Shared explanations from the tvOS setup walkthrough.",
+      "summary": "One checklist for a supervised Apple TV: Configurator profile, full trust, saved confirmations, and traffic check.",
       "category": "setup",
       "keywords": [
         "tvOS",
@@ -1479,7 +1482,7 @@
     {
       "id": "setup-macos",
       "title": "macOS setup guide",
-      "summary": "Shared explanations from the macOS setup walkthrough.",
+      "summary": "One checklist to create, install and trust the root certificate on this Mac, then check traffic.",
       "category": "setup",
       "keywords": [
         "macOS",
@@ -1498,7 +1501,7 @@
     {
       "id": "setup-simulator",
       "title": "Simulator setup guide",
-      "summary": "Shared explanations from the Simulator setup walkthrough.",
+      "summary": "One checklist to pick a simulator, install the certificate, route traffic, and test routing.",
       "category": "setup",
       "keywords": [
         "Simulator",

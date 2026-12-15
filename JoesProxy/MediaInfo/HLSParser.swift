@@ -45,7 +45,14 @@ enum HLSParser {
             closedCaptionsGroupID: String?
         )?
 
-        let lines = manifest.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }
+        var mediaSequence: Int?
+        var discontinuitySequence: Int?
+        var hasEndList = false
+        var playlistType: String?
+
+        // Split on any line terminator. Swift treats "\r\n" as one Character, so splitting on "\n"
+        // alone left a CRLF playlist (allowed by RFC 8216) as a single unparsed line.
+        let lines = manifest.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespaces) }
 
         for line in lines {
             if line.hasPrefix("#EXT-X-STREAM-INF:") {
@@ -145,8 +152,17 @@ enum HLSParser {
                     .trimmingCharacters(in: .whitespaces)
                 pendingProgramDateTime = programDateTime
                 programDateTimes.append(programDateTime)
-            } else if line.hasPrefix("#EXT-X-DISCONTINUITY") {
+            } else if line.hasPrefix("#EXT-X-MEDIA-SEQUENCE:") {
+                mediaSequence = Int(line.dropFirst("#EXT-X-MEDIA-SEQUENCE:".count).trimmingCharacters(in: .whitespaces))
+            } else if line.hasPrefix("#EXT-X-DISCONTINUITY-SEQUENCE:") {
+                // Must precede the bare tag: a prefix match marked the next segment as a boundary.
+                discontinuitySequence = Int(line.dropFirst("#EXT-X-DISCONTINUITY-SEQUENCE:".count).trimmingCharacters(in: .whitespaces))
+            } else if line == "#EXT-X-DISCONTINUITY" {
                 nextSegmentIsDiscontinuityBoundary = true
+            } else if line == "#EXT-X-ENDLIST" {
+                hasEndList = true
+            } else if line.hasPrefix("#EXT-X-PLAYLIST-TYPE:") {
+                playlistType = String(line.dropFirst("#EXT-X-PLAYLIST-TYPE:".count)).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("#EXT-X-CUE-OUT:") {
                 let rest = String(line.dropFirst("#EXT-X-CUE-OUT:".count)).trimmingCharacters(in: .whitespaces)
                 let duration = Double(rest)
@@ -287,7 +303,11 @@ enum HLSParser {
             adMarkers: adMarkers,
             adBreaks: buildAdBreaks(from: adMarkers),
             programDateTimes: programDateTimes,
-            contentSteering: contentSteering
+            contentSteering: contentSteering,
+            mediaSequence: mediaSequence,
+            discontinuitySequence: discontinuitySequence,
+            hasEndList: hasEndList,
+            playlistType: playlistType
         )
     }
 

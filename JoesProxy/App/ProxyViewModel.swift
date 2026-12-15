@@ -1567,7 +1567,7 @@ final class ProxyViewModel: ObservableObject {
             ),
             GuidedSetupChecklistItem(
                 id: "device",
-                title: "Device traffic detected",
+                title: "Captured traffic available",
                 detail: guidedSetupDeviceSummary(currentNetworkSnapshot: currentNetworkSnapshot),
                 state: guidedSetupDeviceState(currentNetworkSnapshot: currentNetworkSnapshot),
                 primaryActionTitle: "Refresh Device Status",
@@ -1825,7 +1825,7 @@ final class ProxyViewModel: ObservableObject {
         }
 
         if sessionCount > 0 {
-            return "Traffic has been observed. Device-specific setup remains optional unless you need iOS or Apple TV capture."
+            return "Traffic has been observed. This does not identify your selected device or verify its HTTPS trust. Check a fresh request from that target."
         }
 
         return "Open a device guide when you need to route iOS, iPadOS, or Apple TV traffic through this Mac."
@@ -4022,7 +4022,7 @@ final class ProxyViewModel: ObservableObject {
     var certificateUnlockWarning: String {
         let store = certificateStore as? PersistentKeychainCertificateStore
         let item = certificateUnlockLabel.flatMap { store?.blockedItemDescription(label: $0) } ?? "the certificate authority"
-        return "Choosing Unlock Certificate Authority lets macOS ask for your login keychain password to read \(item) in “com.JoesProxy.CertificateAuthority”. JoesProxy uses it to sign certificates for HTTPS inspection. Enter your password only in the macOS dialog. Allow grants access this time. Always Allow remembers your choice for this item. Deny leaves it locked."
+        return "Choosing Unlock Certificate Authority lets macOS ask for your login keychain password to read \(item) in “com.JoesProxy.CertificateAuthority”. JoesProxy uses it to sign certificates for HTTPS inspection. Enter your password only in the macOS dialog. Allow grants access this time. Always Allow remembers your choice for this item. Deny leaves it locked. macOS shows this dialog only after you choose Unlock; JoesProxy does not ask at launch."
     }
 
     @Published private(set) var isUnlockingCertificateAuthority = false

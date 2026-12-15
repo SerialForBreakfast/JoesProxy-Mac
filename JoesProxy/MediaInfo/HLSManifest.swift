@@ -22,6 +22,17 @@ struct HLSManifest: Sendable {
     let adBreaks: [HLSAdBreak]
     let programDateTimes: [String]
     let contentSteering: HLSContentSteering?
+    /// EXT-X-MEDIA-SEQUENCE: sequence number of the first listed segment. Nil when absent (0 by spec).
+    var mediaSequence: Int? = nil
+    /// EXT-X-DISCONTINUITY-SEQUENCE. Nil when absent (0 by spec).
+    var discontinuitySequence: Int? = nil
+    /// EXT-X-ENDLIST present: the playlist is complete and will not change.
+    var hasEndList = false
+    /// EXT-X-PLAYLIST-TYPE value (VOD or EVENT) when present.
+    var playlistType: String? = nil
+
+    /// Absolute media sequence number of the segment at `index` in ``segments``.
+    func sequenceNumber(ofSegmentAt index: Int) -> Int { (mediaSequence ?? 0) + index }
 }
 
 /// Parsed `#EXT-X-CONTENT-STEERING` tag metadata (no automatic JSON fetch).

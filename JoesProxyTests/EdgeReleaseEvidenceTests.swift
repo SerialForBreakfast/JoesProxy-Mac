@@ -5,8 +5,8 @@ import XCTest
 extension MCPResponseDisclosureIntegrationTests {
     func testReleasePairedEvidence() async throws {
         let version = try XCTUnwrap(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
-        XCTAssertTrue(["1.9.0", "1.9.1"].contains(version))
-        let newer = version == "1.9.1"
+        // Select the workflow by the shipped capability, not by a release label.
+        let newer = MCPCapabilitiesManifestBuilder.productionTools.contains { $0.name == "capture_calculate" }
         let stack = try await makeStack()
         _ = try stack.grantStore.addGrant(clientID: stack.enrollment.client.id, capability: .bodyRead, mode: .untilSessionEnd)
         var calls: [[String: Any]] = []

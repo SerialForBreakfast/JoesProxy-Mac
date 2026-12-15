@@ -24,13 +24,16 @@ struct OnboardingProgressRecord: Codable, Equatable, Sendable {
 
     var schemaVersion: Int
     var lifecycle: OnboardingLifecycle
+    var setupSection: String?
 
     init(
         schemaVersion: Int = Self.currentSchemaVersion,
-        lifecycle: OnboardingLifecycle
+        lifecycle: OnboardingLifecycle,
+        setupSection: String? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.lifecycle = lifecycle
+        self.setupSection = setupSection
     }
 }
 

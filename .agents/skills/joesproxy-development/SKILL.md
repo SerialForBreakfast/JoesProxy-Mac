@@ -30,6 +30,8 @@ For release documentation, distinguish the currently published version, the exac
 
 ## Choose the workflow
 
+- For MCP and CLI changes, compare installed `reference-tools` and `reference-cli` with the production registry and CLIApplication.help. Keep the routed diagnostic skill and signed app export in sync. Run the three parity suites listed in AGENTS.md.
+
 - Builds/tests, including resuming an interrupted run: read [validation.md](references/validation.md).
 - UI fixes, screenshots or export failures: also read [ui-and-artifacts.md](references/ui-and-artifacts.md).
 - Hangs, memory, streaming or performance claims: also read [investigation.md](references/investigation.md).

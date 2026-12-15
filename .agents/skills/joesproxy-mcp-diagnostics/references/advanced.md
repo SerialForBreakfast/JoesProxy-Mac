@@ -23,10 +23,14 @@ CLI: `joesproxyctl hypothesis propose|step|report`
   until the graph has been stepped to completion.
 
 ### LLM streaming wire inspector
-CLI: `joesproxyctl llm stream inspect` / `joesproxyctl llm stream fault propose`
-- `llm_stream_inspection` — analyze captured SSE streams (supported provider formats) for
-  time-to-first-token, tokens/sec, inter-token jitter, and canary-prompt leakage. Sensitive-read
-  tier — stream content can carry the same secrets as any other response body.
+CLI: `joesproxyctl llm stream inspect` / `joesproxyctl llm audit` / `joesproxyctl llm stream fault propose`
+- `llm_stream_inspection` — summarize captured SSE streams (supported provider formats): delta
+  counts, tool calls, provider-reported usage and canary-prompt leakage. Timing fields assume 25 ms
+  per chunk; they are not measured. `projection: "full"` returns stream content and needs
+  body-read approval.
+- `llm_conversation_audit` — rebuild agent conversations from captured provider requests and
+  rank tool results, tool definitions and prompt changes by bytes resent on later turns. Needs
+  body-read approval.
 - `propose_llm_stream_fault` — register a live fault-injection rule (delay, truncate, malform)
   against matching in-flight SSE traffic. This has a genuine live-traffic effect, unlike the
   hypothesis-DAG and concurrency/resilience planning tools below.

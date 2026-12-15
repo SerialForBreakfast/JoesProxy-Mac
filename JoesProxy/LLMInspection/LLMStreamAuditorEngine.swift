@@ -33,6 +33,8 @@ enum LLMStreamAuditorEngine {
         var modelName: String? = nil
         var finishReason: String? = nil
         var toolCallsById: [String: (name: String, args: String)] = [:]
+        /// Call IDs in the order the stream first mentioned them.
+        var toolCallOrder: [String] = []
 
         var chunkIntervals: [Double] = []
         var relativeTime: Double = 0.0
@@ -90,6 +92,7 @@ enum LLMStreamAuditorEngine {
                     if let toolCallDeltas = delta["tool_calls"] as? [[String: Any]] {
                         for tc in toolCallDeltas {
                             let tcId = tc["id"] as? String ?? (tc["index"] != nil ? "call_\(tc["index"]!)" : "call_0")
+                            if toolCallsById[tcId] == nil { toolCallOrder.append(tcId) }
                             var current = toolCallsById[tcId] ?? (name: "", args: "")
 
                             if let fn = tc["function"] as? [String: Any] {
@@ -136,7 +139,7 @@ enum LLMStreamAuditorEngine {
         guard !tokens.isEmpty || !toolCallsById.isEmpty else { return nil }
 
         // Assemble Final Tool Calls
-        let toolCalls = toolCallsById.map { (id, tuple) in
+        let toolCalls = toolCallOrder.compactMap { id in toolCallsById[id].map { (id, $0) } }.map { (id, tuple) in
             LLMToolCall(
                 id: id,
                 name: tuple.name.isEmpty ? "unknown_tool" : tuple.name,
