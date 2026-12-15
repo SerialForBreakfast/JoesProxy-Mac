@@ -29,7 +29,7 @@ struct InspectorSetupCompanionView: View {
                     Text("First capture")
                         .appFont(.headline, scale: appTextScale, weight: .semibold)
 
-                    Text("Use Start Proxy in the toolbar, choose a target, then wait for a request. HTTPS inspection is optional later.")
+                    Text("Use Setup to review the certificate, start and test the proxy, then connect your target. HTTPS and agent connections are optional; a local check does not verify device trust.")
                         .appFont(.caption, scale: appTextScale)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

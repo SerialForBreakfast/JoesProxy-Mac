@@ -45,6 +45,8 @@ final class MCPSessionSnapshotService {
         var hasOverrideHit: Bool?
         /// Matches sessions with a retained non-empty response body (true) or missing/empty body (false).
         var bodyAvailable: Bool?
+        /// Restricts matches to a retained result's frozen membership (see MCPResultHandleStore).
+        var sessionIDs: Set<UUID>?
 
         var isEmpty: Bool {
             method == nil && hostCategory == nil && sessionIDPrefix == nil
@@ -52,7 +54,7 @@ final class MCPSessionSnapshotService {
                 && startedAfter == nil && startedBefore == nil
                 && statusCode == nil && statusClass == nil
                 && minDurationMs == nil && hasOverrideHit == nil
-                && bodyAvailable == nil
+                && bodyAvailable == nil && sessionIDs == nil
         }
     }
 
@@ -262,6 +264,7 @@ final class MCPSessionSnapshotService {
 
     nonisolated static func matchesFilter(_ record: SessionRecord, filter: ListFilter?, disclosure: MCPDisclosureSerializer?) -> Bool {
         guard let filter, !filter.isEmpty else { return true }
+        if let members = filter.sessionIDs, !members.contains(record.id) { return false }
         if let method = filter.method,
            record.request.method.caseInsensitiveCompare(method) != .orderedSame {
             return false
@@ -358,6 +361,7 @@ final class MCPSessionSnapshotService {
             var lastSequence: UInt64
             var statusCounts: [String: Int] = [:]
             var maxDurationSeconds: Double?
+            var durations: [Double] = []
             var overrideHitCount: Int = 0
         }
 
@@ -400,6 +404,7 @@ final class MCPSessionSnapshotService {
                 existing.statusCounts[statusKey, default: 0] += 1
                 if allowDuration, let duration = record.timing.duration {
                     existing.maxDurationSeconds = max(existing.maxDurationSeconds ?? duration, duration)
+                    existing.durations.append(duration)
                 }
                 if isHit { existing.overrideHitCount += 1 }
                 groupsBySignature[signature] = existing
@@ -416,6 +421,7 @@ final class MCPSessionSnapshotService {
                     lastSequence: indexed.captureSequence,
                     statusCounts: [statusKey: 1],
                     maxDurationSeconds: allowDuration ? record.timing.duration : nil,
+                    durations: allowDuration ? record.timing.duration.map { [$0] } ?? [] : [],
                     overrideHitCount: isHit ? 1 : 0
                 )
                 groupsBySignature[signature] = builder
@@ -425,6 +431,7 @@ final class MCPSessionSnapshotService {
 
         return orderedSignatures.prefix(32).compactMap { sig in
             guard let b = groupsBySignature[sig] else { return nil }
+            let sorted = allowDuration ? b.durations.sorted() : []
             return MCPEndpointGroupDTO(
                 signature: b.signature,
                 method: b.method,
@@ -437,9 +444,20 @@ final class MCPSessionSnapshotService {
                 lastSequence: b.lastSequence,
                 statusCounts: b.statusCounts,
                 maxDurationSeconds: b.maxDurationSeconds,
+                durationCount: allowDuration ? sorted.count : nil,
+                durationP50Seconds: nearestRank(50, in: sorted),
+                durationP95Seconds: nearestRank(95, in: sorted),
+                durationP99Seconds: nearestRank(99, in: sorted),
                 overrideHitCount: b.overrideHitCount
             )
         }
+    }
+
+    /// Nearest-rank percentile of ascending `sorted` values: the value at rank ceil(p/100 * n).
+    nonisolated static func nearestRank(_ percentile: Int, in sorted: [Double]) -> Double? {
+        guard !sorted.isEmpty, (1...100).contains(percentile) else { return nil }
+        let rank = (percentile * sorted.count + 99) / 100
+        return sorted[max(rank, 1) - 1]
     }
 
     nonisolated static func normalizeEndpointPath(_ sanitizedPath: String) -> String {

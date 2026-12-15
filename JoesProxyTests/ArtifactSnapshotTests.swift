@@ -348,9 +348,14 @@ final class ArtifactSnapshotTests: XCTestCase {
     }
 
     private func fixtureDirectory() throws -> URL {
-        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let root = repo.appendingPathComponent("build/ArtifactContracts/\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // Sync clients can change ctime during a read. Keep synthetic inputs outside
+        // the synced source tree without relaxing the reader’s mutation checks.
+        // Enumeration returns /private/var even if the temporary path starts at /var.
+        let directory = try XCTUnwrap(realpath(FileManager.default.temporaryDirectory.path, nil))
+        defer { free(directory) }
+        let root = URL(fileURLWithPath: String(cString: directory), isDirectory: true)
+            .appendingPathComponent("ArtifactContracts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         return root
     }
 }

@@ -24,10 +24,8 @@ import CoreImage
 /// - The image uses `interpolation(.none)` to keep pixel-art QR squares sharp when scaled.
 struct QRCodeView: View {
 
-    /// The URL string encoded into the QR code image. May differ from `displayURLString` — e.g. a
-    /// `x-safari-https://` deep link that forces the scan to open in Safari specifically instead of
-    /// the device's default browser, while the plain `https://` form is still shown/selectable for
-    /// manual entry (typing the `x-safari-` form into a browser's address bar does nothing useful).
+    /// The URL string encoded into the QR code image. Use a plain web link: the iOS Camera app
+    /// shows "No usable data" for schemes it doesn't recognize.
     let urlString: String
 
     /// Text shown beneath the code for accessibility and manual-entry fallback. Defaults to

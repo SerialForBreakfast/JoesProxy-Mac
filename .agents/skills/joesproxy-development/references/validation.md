@@ -33,8 +33,9 @@ evidence archive. Necessary user cleanup takes priority over retaining rebuildab
 - Retain compact summaries, identities, measured outcomes and selected useful attachments. Keep
   raw failure evidence until diagnosed and release artifacts while needed, but do not accumulate
   every full successful result/build indefinitely. At handoff list sizes, active owners, reusable
-  artifacts and exact disposable candidates. Deletion requires the existing explicit authorization
-  and target/link validation; never automatically delete a directory because it is named cache.
+  artifacts and exact disposable candidates. Deletion follows the Artifact cleanup rules in AGENTS.md:
+  `artifact_cleanup.py` validates targets and links, and anything outside its rules needs explicit
+  authorization. Never delete a directory just because it is named cache.
 - After authorized deletion, mark historical raw receipts as removed while preserving summaries
   and their limitations. Do not blame the cleanup, silently reconstruct the old footprint, or claim
   deleted evidence is still inspectable. Dependency restoration remains a separate permission.

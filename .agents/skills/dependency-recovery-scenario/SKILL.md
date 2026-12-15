@@ -15,6 +15,8 @@ metadata:
 
 # Kill-One-Dependency Recovery Testing
 
+For JoesProxy 1.9.4, consult `reference-tools` and `reference-cli` in the installed documentation. Discover permitted operations with `tool_find`, verify the client and target, and record a fresh capture marker. Confirm the approved effect matched and the sibling remained healthy. Check cleanup even after an interrupted run.
+
 This is the general capability behind a common, recurring diagnostic question: *"if this one
 backend call starts failing, what does the app actually do?"* JoesProxy can kill exactly one
 upstream dependency — by path, not just by host — while leaving a sibling endpoint on the same

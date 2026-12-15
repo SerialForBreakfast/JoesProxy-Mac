@@ -309,7 +309,8 @@ final class MCPCLIClient {
         case 408:
             throw CLIError.timedOut("The MCP request timed out.")
         case 429:
-            throw CLIError.rateLimited("JoesProxy is busy or rate limited this client. Retry after the reported interval.")
+            throw CLIError.rateLimited("JoesProxy is busy or rate limited this client. Retry after the reported interval.",
+                                       retryAfterSeconds: retryAfterSeconds(in: response))
         default:
             throw CLIError.serverUnavailable("The MCP endpoint returned HTTP \(response.statusCode). Check the endpoint with joesproxyctl doctor. An interrupted operation may have taken effect; inspect status before retrying. No automatic retry was made.")
         }
@@ -339,7 +340,7 @@ final class MCPCLIClient {
         case "policy_denied":
             return .policyDenied(message)
         case "rate_limited", "busy":
-            return .rateLimited(message)
+            return .rateLimited(message, retryAfterSeconds: Self.positiveSeconds(preparationDetails?["retryAfterSeconds"]))
         case "timeout":
             return .timedOut(message)
         case "unauthorized":
@@ -350,6 +351,26 @@ final class MCPCLIClient {
             if message.lowercased().contains("policy denied") { return .policyDenied(message) }
             return .internalFailure(message)
         }
+    }
+
+    /// The server's retry interval: the `Retry-After` header (delta seconds), else the structured
+    /// error's `details.retryAfterSeconds`. Nil when neither is a positive whole number.
+    private func retryAfterSeconds(in response: MCPCLIResponse) -> Int? {
+        if let value = Self.positiveSeconds(header("Retry-After", in: response.headers)) { return value }
+        let details = (response.object?["details"] as? [String: Any])
+            ?? ((response.object?["error"] as? [String: Any])?["details"] as? [String: Any])
+        return Self.positiveSeconds(details?["retryAfterSeconds"])
+    }
+
+    static func positiveSeconds(_ value: Any?) -> Int? {
+        let seconds: Int?
+        switch value {
+        case let number as Int: seconds = number
+        case let text as String: seconds = Int(text.trimmingCharacters(in: .whitespaces))
+        default: seconds = nil
+        }
+        guard let seconds, seconds > 0 else { return nil }
+        return seconds
     }
 
     private func header(_ name: String, in headers: [AnyHashable: Any]) -> String? {

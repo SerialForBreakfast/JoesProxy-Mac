@@ -625,6 +625,74 @@ final class JoesProxyCLITests: XCTestCase {
         XCTAssertEqual(launcher.startRequestCount, 0)
     }
 
+    func testFilteredCalculationFlagsBuildBucketAndPercentileOperations() throws {
+        let window = ["capture", "calculate", "--started-after", "2027-01-15T08:00:00Z",
+                      "--started-before", "2027-01-15T08:09:59Z", "--dataset", "sessionMetadata"]
+        let buckets = try CLIArtifactArguments.calculation(try CLIInvocation.parse(window + [
+            "--operation", "groupCount", "--field-pointer", "/startedAtBucket", "--bucket-seconds", "60"]), live: true)
+        let bucketOperation = try XCTUnwrap(buckets["operation"] as? [String: Any])
+        XCTAssertEqual(bucketOperation["bucketSeconds"] as? Int, 60)
+        XCTAssertEqual(bucketOperation["fieldPointer"] as? String, "/startedAtBucket")
+
+        let summary = try CLIArtifactArguments.calculation(try CLIInvocation.parse(window + [
+            "--operation", "numericSummary", "--field-pointer", "/durationMs", "--percentiles", "50,95,99"]), live: true)
+        XCTAssertEqual((summary["operation"] as? [String: Any])?["percentiles"] as? [Int], [50, 95, 99])
+
+        let handled = try CLIArtifactArguments.calculation(try CLIInvocation.parse(["capture", "calculate",
+            "--result-handle", "rh_synthetic", "--dataset", "sessionMetadata", "--operation", "rowCount"]), live: true)
+        XCTAssertEqual(handled["resultHandle"] as? String, "rh_synthetic")
+        XCTAssertNil(handled["filter"])
+        XCTAssertThrowsError(try CLIArtifactArguments.calculation(try CLIInvocation.parse(window + [
+            "--result-handle", "rh_synthetic", "--operation", "rowCount"]), live: true), "A handle replaces the window")
+
+        for extra in [["--operation", "groupCount", "--field-pointer", "/startedAtBucket"],
+                      ["--operation", "groupCount", "--field-pointer", "/startedAtBucket", "--bucket-seconds", "0"],
+                      ["--operation", "numericSummary", "--field-pointer", "/durationMs", "--percentiles", "75"],
+                      ["--operation", "numericSummary", "--field-pointer", "/durationMs", "--percentiles", "50,50"],
+                      ["--operation", "numericSummary", "--field-pointer", "/requestBytes"],
+                      ["--operation", "groupCount", "--field-pointer", "/statusCode", "--bucket-seconds", "60"]] {
+            XCTAssertThrowsError(try CLIArtifactArguments.calculation(try CLIInvocation.parse(window + extra), live: true),
+                                 "Refused: \(extra)")
+        }
+    }
+
+    func testMCPWaitHonorsServerRetryAfterInterval() async throws {
+        MockCLIURLProtocol.state.reset()
+        let endpoint = URL(string: "http://127.0.0.1:9091/mcp")!
+        let credentials = MemoryCLICredentialStore()
+        try credentials.save("synthetic", endpoint: endpoint)
+        let store = MemoryCLISessionStore()
+        try store.save(CLIPersistedSession(endpoint: endpoint.absoluteString, sessionID: "retry-session",
+            protocolVersion: MCPCLIClient.preferredProtocolVersion, updatedAt: Date()))
+        var served = 0
+        MockCLIURLProtocol.state.configure { request in
+            served += 1
+            if served == 1 {
+                return .init(status: 429, headers: ["Content-Type": "application/json", "Retry-After": "7"],
+                    body: Data(#"{"code":"rate_limited","message":"Retry later.","details":{"retryAfterSeconds":"7"}}"#.utf8))
+            }
+            let call = try request.bodyData().jsonObject()
+            return try .json(status: 200, object: ["jsonrpc": "2.0", "id": call["id"] as Any,
+                "result": ["contents": [["uri": "joesproxy://server/status", "text": #"{"state":"running"}"#]]]])
+        }
+        let session = makeMockURLSession()
+        defer { session.invalidateAndCancel() }
+        var sleeps: [UInt64] = []
+        let app = CLIApplication(credentialStore: credentials, sessionStore: store, appLauncher: MockCLIAppLauncher(),
+            sleep: { sleeps.append($0) },
+            clientFactory: { endpoint, credential, store, timeout in
+                MCPCLIClient(endpoint: endpoint, credential: credential, sessionStore: store, timeout: timeout, urlSession: session)
+            })
+        let result = await app.run(arguments: ["mcp", "wait", "--timeout", "30", "--quiet"])
+        XCTAssertEqual(result, .success)
+        XCTAssertEqual(sleeps, [7_000_000_000], "One wait of the server-reported interval")
+        XCTAssertEqual(CLIApplication.rateLimitBackoffNanoseconds(retryAfterSeconds: nil), 2_000_000_000)
+        XCTAssertEqual(CLIApplication.rateLimitBackoffNanoseconds(retryAfterSeconds: 0), 1_000_000_000)
+        XCTAssertEqual(CLIApplication.rateLimitBackoffNanoseconds(retryAfterSeconds: 3600), 60_000_000_000)
+        XCTAssertNil(MCPCLIClient.positiveSeconds("-3"))
+        XCTAssertEqual(MCPCLIClient.positiveSeconds(" 12 "), 12)
+    }
+
     func testPreparationErrorRetainsBoundedRecoveryDetailsWithoutRetry() async throws {
         MockCLIURLProtocol.state.reset()
         let endpoint = URL(string: "http://127.0.0.1:9091/mcp")!

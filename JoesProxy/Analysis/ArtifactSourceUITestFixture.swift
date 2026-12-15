@@ -1,8 +1,14 @@
 import Foundation
 
 enum ArtifactSourceUITestFixture {
+#if AGW4_AGENT_TARGET
+    private static let isUITest = false
+#else
+    private static var isUITest: Bool { UITestLaunchConfiguration.current != nil }
+#endif
+
     @MainActor static func fileCoordinator() -> ArtifactSourceFileCoordinator {
-        guard UITestLaunchConfiguration.current != nil,
+        guard isUITest,
               ProcessInfo.processInfo.arguments.contains("--ui-artifact-review") else { return ArtifactSourceFileCoordinator() }
         let fixture = #"""
         {"log":{"entries":[{"startedDateTime":"2026-11-07T00:00:00Z","time":1,
@@ -13,7 +19,7 @@ enum ArtifactSourceUITestFixture {
     }
 
     @MainActor static func seed(controller: MCPServerController) -> Bool {
-        guard UITestLaunchConfiguration.current != nil,
+        guard isUITest,
               ProcessInfo.processInfo.arguments.contains("--ui-artifact-review"),
               let registry = controller.artifactSources else { return false }
         let owner = ArtifactSourceRegistry.Owner(clientID: "synthetic-artifact-review", generation: 1,

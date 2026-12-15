@@ -4,6 +4,42 @@ import XCTest
 
 @MainActor
 final class MCPMediaInspectionIntegrationTests: XCTestCase {
+    func testOperationConditionalReadTracksCompletionCancellationAndRejectsForeignClient() async throws {
+      for cancel in [false, true] {
+        let service = ControlledDigestMediaService()
+        let stack = try await makeStack(mediaService: service)
+        let descriptor = try await startApprovedInspection(stack: stack, sessionID: stack.tsSession.id, analyses: ["binary_container"])
+        await service.waitUntilStarted()
+        defer { service.release() }
+        let args: [String: Any] = ["operationID": descriptor.operationID, "projection": "full"]
+        let first = try await callTool(stack: stack, name: "operation_status", arguments: args)
+        let full = try XCTUnwrap(first.result?["structuredContent"] as? [String: Any])
+        let digest = try XCTUnwrap(full["resultDigest"] as? String)
+        var repeated = args
+        repeated["ifResultDigest"] = digest
+        let second = try await callTool(stack: stack, name: "operation_status", arguments: repeated)
+        let unchanged = try XCTUnwrap(second.result?["structuredContent"] as? [String: Any])
+        XCTAssertEqual(unchanged["unchanged"] as? Bool, true)
+        XCTAssertEqual(unchanged["resultDigest"] as? String, digest)
+        XCTAssertEqual(unchanged.count, 2)
+        let other = try stack.clientRegistry.enroll(displayName: "Foreign operation reader")
+        let session = try await initializeSession(protocolService: stack.protocolService, bearer: other.plaintextCredential)
+        let foreign = try await callTool(stack: stack, bearer: other.plaintextCredential,
+            transportSessionID: session, name: "operation_status", arguments: repeated)
+        XCTAssertNil(foreign.result)
+        XCTAssertNotNil(foreign.errorData)
+        if cancel { _ = try await callOperationCancel(stack: stack, operationID: descriptor.operationID) }
+        service.release()
+        let terminal = try await waitForTerminalOperation(stack: stack, operationID: descriptor.operationID)
+        if cancel { XCTAssertEqual(terminal.status, .cancelled) }
+        else { XCTAssertTrue([MCPOperationStatus.completed, .partial].contains(terminal.status)) }
+        let changed = try await callTool(stack: stack, name: "operation_status", arguments: repeated)
+        let payload = try XCTUnwrap(changed.result?["structuredContent"] as? [String: Any])
+        XCTAssertNil(payload["unchanged"])
+        XCTAssertNotEqual(try XCTUnwrap(payload["resultDigest"] as? String), digest)
+      }
+    }
+
     func testMediaInspectionStartRequiresApproval() async throws {
         let stack = try await makeStack()
         let response = try await callMediaInspectionStart(
@@ -655,6 +691,41 @@ private final class ImmediateMediaOperationService: MCPMediaOperationServicing {
                 truncated: false
             )
         )
+    }
+}
+
+@MainActor
+private final class ControlledDigestMediaService: MCPMediaOperationServicing {
+    private let immediate = ImmediateMediaOperationService()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var startedWaiter: CheckedContinuation<Void, Never>?
+    private var started = false
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { startedWaiter = $0 }
+    }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
+    }
+
+    func inspectionSource(sessionID: SessionRecord.ID, analyses: [MCPMediaAnalysisKind]) throws -> MCPMediaInspectionSource {
+        try immediate.inspectionSource(sessionID: sessionID, analyses: analyses)
+    }
+
+    func inspect(source: MCPMediaInspectionSource, analyses: [MCPMediaAnalysisKind], sampleTime: TimeInterval,
+                 policyRevision: MCPPolicyRevision, progress: @MainActor (Double, String) -> Void) async throws -> MCPMediaInspectionResultDTO {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            started = true
+            startedWaiter?.resume()
+            startedWaiter = nil
+        }
+        try Task.checkCancellation()
+        return try await immediate.inspect(source: source, analyses: analyses, sampleTime: sampleTime,
+                                           policyRevision: policyRevision, progress: progress)
     }
 }
 

@@ -1,442 +1,296 @@
 import SwiftUI
 
-/// Walkthrough for installing and trusting the JoesProxy root CA on this Mac.
+/// Walkthrough for creating, installing and trusting the JoesProxy root CA on this Mac.
 /// Accessible from Help > macOS Setup Guide.
+///
+/// One screen of four steps. Each row shows its own status, read from the app's certificate and
+/// verification state, so there is no separate status panel and nothing to confirm by hand. The
+/// next step that needs the user opens automatically; any row can be opened to see its action and
+/// short instructions.
 struct macOSSetupWalkthroughView: View {
     @EnvironmentObject private var presentationState: AppPresentationState
-    @State private var documentationLoaded = false
     @Binding var isPresented: Bool
     @ObservedObject var viewModel: ProxyViewModel
+    @State private var expandedStep: Int?
 
-    @State private var stepCompletedAt: [Int: Date] = [:]
+    enum Step: Int, CaseIterable {
+        case createRootCA = 1, installInKeychain, trustCertificate, checkTraffic
 
-    // MARK: - Sidebar helpers
-
-    private var hasRootCA: Bool { viewModel.rootCertificate != nil }
-
-    private var isMacKeychainInstalled: Bool {
-        switch viewModel.certificateWorkflowState {
-        case .installedTrustRequired, .ready: return true
-        default: return false
+        var title: String {
+            switch self {
+            case .createRootCA: "Create the root certificate"
+            case .installInKeychain: "Install it in the login keychain"
+            case .trustCertificate: "Trust the certificate"
+            case .checkTraffic: "Check traffic from this Mac"
+            }
         }
-    }
 
-    private var isMacCertTrusted: Bool { viewModel.certificateWorkflowState == .ready }
-
-    private var isMacVerifyCaptured: Bool {
-        if case .captured = viewModel.macVerifyResult { return true }
-        return false
-    }
-
-    private var sidebarSteps: [SidebarStep] {
-        [
-            SidebarStep(
-                id: 1,
-                icon: "key.fill",
-                title: "Root CA Created",
-                detail: hasRootCA
-                    ? viewModel.configuration.certificateLabel
-                    : "Tap Create Root CA in Step 1",
-                state: hasRootCA ? .done(stepCompletedAt[1]) : .pending
-            ),
-            SidebarStep(
-                id: 2,
-                icon: "externaldrive.badge.checkmark",
-                title: "In Login Keychain",
-                detail: isMacKeychainInstalled
-                    ? "Added to login keychain"
-                    : "Complete Step 1 first",
-                state: isMacKeychainInstalled ? .done(stepCompletedAt[2]) : .pending
-            ),
-            SidebarStep(
-                id: 3,
-                icon: "lock.shield.fill",
-                title: "Certificate Trusted",
-                detail: isMacCertTrusted
-                    ? "Always Trust in Keychain Access"
-                    : "Trust via button or Keychain Access",
-                state: viewModel.isTrustingCertificate ? .inProgress("Trusting…")
-                    : isMacCertTrusted ? .done(stepCompletedAt[3]) : .pending
-            ),
-            SidebarStep(
-                id: 4,
-                icon: "checkmark.shield",
-                title: "HTTPS Verified",
-                detail: isMacVerifyCaptured
-                    ? "Request intercepted"
-                    : "Run verify test in Step 4",
-                state: {
-                    switch viewModel.macVerifyResult {
-                    case .captured:          return .done(stepCompletedAt[4])
-                    case .watching:          return .inProgress("Watching…")
-                    case .noTrafficDetected: return .attention("No traffic")
-                    case .ready:             return .pending
-                    }
-                }()
-            )
-        ]
+        var summary: String {
+            switch self {
+            case .createRootCA: "Make the certificate JoesProxy uses to inspect HTTPS."
+            case .installInKeychain: "Add the certificate to this Mac's login keychain."
+            case .trustCertificate: "Set the certificate to Always Trust so HTTPS inspection works."
+            case .checkTraffic: "Open a test page and watch for its request."
+            }
+        }
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
+            DeviceSetupProgressHeader(
+                title: "Set Up HTTPS on This Mac",
+                purpose: "Let JoesProxy inspect HTTPS traffic from apps on this Mac.",
+                states: Step.allCases.map(state),
+                nextStepTitle: nextStep?.title
+            )
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    headerSection
-                    createCertStep
-                    installCertStep
-                    trustCertStep
-                    verifyStep
-                    troubleshootingDisclosure
+                VStack(alignment: .leading, spacing: 14) {
+                    DeviceSetupStepList {
+                        ForEach(Step.allCases, id: \.self) { step in
+                            if step != .createRootCA { Divider() }
+                            DeviceSetupStepRow(
+                                number: step.rawValue,
+                                title: step.title,
+                                summary: step.summary,
+                                state: state(step),
+                                isExpanded: expansion(step)
+                            ) {
+                                details(step)
+                            }
+                        }
+                    }
+                    DisclosureGroup("Troubleshooting") { troubleshootingContent }
+                        .accessibilityIdentifier("macSetupTroubleshooting")
                 }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 8)
             }
-
-            Divider()
-
-            SetupProgressSidebar(title: "Setup Status", steps: sidebarSteps)
-                .frame(width: 210)
         }
-        .frame(minWidth: 740, maxWidth: .infinity, minHeight: 520, maxHeight: .infinity)
-        .joesProxyResizableWorkspaceSheet(minWidth: 740, minHeight: 520)
-        .opacity(documentationLoaded ? 1 : 0)
-        .loadHelpDocumentation { documentationLoaded = true }
-        .onDisappear { viewModel.cancelMacVerify() }
+        .deviceSetupSheetSize()
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") { isPresented = false }
             }
         }
         .certificateTrustAlert(viewModel)
-        .onChange(of: hasRootCA) { _, has in
-            if has { stepCompletedAt[1] = stepCompletedAt[1] ?? Date() }
-        }
-        .onChange(of: isMacKeychainInstalled) { _, installed in
-            if installed { stepCompletedAt[2] = stepCompletedAt[2] ?? Date() }
-        }
-        .onChange(of: isMacCertTrusted) { _, trusted in
-            if trusted { stepCompletedAt[3] = stepCompletedAt[3] ?? Date() }
-        }
-        .onChange(of: isMacVerifyCaptured) { _, verified in
-            if verified { stepCompletedAt[4] = stepCompletedAt[4] ?? Date() }
-        }
-    }
-
-    // MARK: - Header
-
-    private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("macOS Certificate Setup")
-                .font(.title)
-                .fontWeight(.semibold)
-            Text(HelpDocumentation.text("setup-macos", section: "p1"))
-                .font(.body)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    // MARK: - Step status helpers
-
-    private var createStatus: WalkthroughStepStatus {
-        switch viewModel.certificateWorkflowState {
-        case .notSetUp: return .attention("Not created")
-        case .needsCleanup: return .attention("Needs cleanup")
-        default: return .done("Created")
-        }
-    }
-
-    private var installStatus: WalkthroughStepStatus {
-        switch viewModel.certificateWorkflowState {
-        case .notSetUp: return .todo
-        case .needsCleanup: return .attention("Needs cleanup")
-        case .installedTrustRequired, .ready: return .done("Installed")
-        }
-    }
-
-    private var trustStatus: WalkthroughStepStatus {
-        if viewModel.isTrustingCertificate { return .inProgress("Trusting…") }
-        switch viewModel.certificateWorkflowState {
-        case .ready: return .done("Trusted")
-        case .installedTrustRequired: return .attention("Trust required")
-        default: return .todo
-        }
-    }
-
-    // MARK: - Steps
-
-    private var createCertStep: some View {
-        walkthroughStepCard(1, "Create Root CA", status: createStatus) {
-            Text(HelpDocumentation.text("setup-macos", section: "p2"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            switch viewModel.certificateWorkflowState {
-            case .notSetUp where viewModel.certificateAuthorityNeedsUnlock:
-                Text(viewModel.certificateUnlockWarning)
-                KeychainSetupExample(step: .unlock)
-                Button("Unlock Certificate Authority", action: viewModel.unlockCertificateAuthority)
-                    .disabled(viewModel.isUnlockingCertificateAuthority)
-                if let message = viewModel.certificateUnlockMessage { Text(message) }
-            case .notSetUp where viewModel.rootCertificate == nil:
-                Button("Create Root CA") {
-                    viewModel.createOrLoadRootCertificate()
-                }
-                .buttonStyle(.borderedProminent)
-
-            case .needsCleanup:
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("A stale certificate needs cleanup before a new one can be created.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button(viewModel.certificateSetupEntryPointTitle) {
-                        presentationState.presentCertificateSetup()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-
-            default:
-                Label("Root CA exists.", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .font(.subheadline)
+        .onAppear { expandedStep = nextStep?.rawValue }
+        .onDisappear { viewModel.cancelMacVerify() }
+        .onChange(of: Step.allCases.map { state($0).isDone }) { _, _ in
+            // When the open step is finished, move on to the next one that needs the user.
+            if let expandedStep, let step = Step(rawValue: expandedStep), state(step).isDone {
+                self.expandedStep = nextStep?.rawValue
             }
         }
     }
 
-    private var installCertStep: some View {
-        walkthroughStepCard(2, "Install in Login Keychain", status: installStatus) {
-            Text(HelpDocumentation.text("setup-macos", section: "p3"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    // MARK: - State
 
-            switch viewModel.certificateWorkflowState {
-            case .notSetUp where viewModel.rootCertificate != nil:
-                Button("Install in Login Keychain") {
-                    viewModel.installRootCertificate()
-                }
-                .buttonStyle(.borderedProminent)
+    private var workflowState: ProxyViewModel.CertificateWorkflowState { viewModel.certificateWorkflowState }
 
-            case .notSetUp:
-                Text("Complete Step 1 first.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-            case .needsCleanup:
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("A stale certificate needs to be cleaned up before reinstalling.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button(viewModel.certificateSetupEntryPointTitle) {
-                        presentationState.presentCertificateSetup()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-
-            case .installedTrustRequired, .ready:
-                Label("Certificate is installed in the login keychain.", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .font(.subheadline)
-            }
-        }
+    private var isInstalledInKeychain: Bool {
+        workflowState == .installedTrustRequired || workflowState == .ready
     }
 
-    private var trustCertStep: some View {
-        walkthroughStepCard(3, "Trust the Certificate", status: trustStatus) {
-            Text(HelpDocumentation.text("setup-macos", section: "p4"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            switch viewModel.certificateWorkflowState {
-            case .installedTrustRequired:
-                if viewModel.isTrustingCertificate {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Setting trust — approve the macOS password dialog…")
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Button("Trust Root CA") {
-                            viewModel.trustRootCertificate()
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Text(HelpDocumentation.text("setup-macos", section: "p5"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-            case .ready:
-                Label("Certificate is trusted. Ready for HTTPS inspection.", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .font(.subheadline)
-
-            default:
-                Text("Complete Steps 1 and 2 first.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if viewModel.certificateWorkflowState == .installedTrustRequired && !viewModel.isTrustingCertificate {
-                HStack(spacing: 8) {
-                    Button("Refresh Status") {
-                        viewModel.refreshCertificateStatus()
-                    }
-                    .buttonStyle(.bordered)
-                    Button("Why trust is required") {
-                        openHelpTopic(.certificateSetup)
-                    }
-                    .buttonStyle(.link)
-                }
-            }
-
-            DisclosureGroup("Trust manually (Keychain Access)") {
-                VStack(alignment: .leading, spacing: 6) {
-                    OpenKeychainAccessButton()
-                    instructionStep(1, "In Keychain Access, use the steps below to trust this root.")
-                    instructionStep(2, "Select the login keychain in the sidebar.")
-                    instructionStep(3, "Find \(viewModel.configuration.certificateLabel) in the list.")
-                    KeychainSetupExample(step: .findCertificate)
-                    instructionStep(4, "Double-click the certificate.")
-                    instructionStep(5, "Expand the Trust section.")
-                    instructionStep(6, "Set When using this certificate to Always Trust.")
-                    KeychainSetupExample(step: .trustCertificate)
-                    instructionStep(7, "Close the window. macOS may prompt to confirm.")
-                    instructionStep(8, "Return here and tap Refresh Status above.")
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
-            }
-        }
+    /// The certificate authority exists but its private signing key is locked in the keychain.
+    private var needsUnlock: Bool {
+        workflowState == .notSetUp && viewModel.certificateAuthorityNeedsUnlock
     }
 
-    private var macVerifyStatus: WalkthroughStepStatus {
-        switch viewModel.macVerifyResult {
-        case .ready: return .todo
-        case .watching: return .inProgress("Watching…")
-        case .captured: return .done("Captured")
-        case .noTrafficDetected: return .attention("No traffic")
-        }
+    private var nextStep: Step? {
+        Step.allCases.first { !state($0).isDone }
     }
 
-    private var verifyStep: some View {
-        walkthroughStepCard(4, "Verify HTTPS Interception", status: macVerifyStatus) {
-            Text(HelpDocumentation.text("setup-macos", section: "p6"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
+    func state(_ step: Step) -> DeviceSetupStepState {
+        switch step {
+        case .createRootCA:
+            if workflowState == .needsCleanup { return .needsAttention("Needs cleanup") }
+            if viewModel.isUnlockingCertificateAuthority { return .working("Unlocking…") }
+            if needsUnlock { return .needsAttention("Locked") }
+            return viewModel.rootCertificate != nil || isInstalledInKeychain ? .verified("Created") : .toDo
+        case .installInKeychain:
+            return isInstalledInKeychain ? .verified("Installed") : .toDo
+        case .trustCertificate:
+            if workflowState == .ready { return .verified("Trusted") }
+            if viewModel.isTrustingCertificate { return .working("Trusting…") }
+            return .toDo
+        case .checkTraffic:
             switch viewModel.macVerifyResult {
-            case .ready:
-                if viewModel.certificateWorkflowState == .ready {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Button("Run Verify Test") { viewModel.startMacVerify() }
-                            .buttonStyle(.borderedProminent)
-                        Text(HelpDocumentation.text("setup-macos", section: "p7"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("Complete Steps 1–3 first.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-            case .watching:
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Opening test page and watching for traffic…")
-                        .foregroundStyle(.secondary)
-                }
-                Button("Cancel") { viewModel.cancelMacVerify() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-            case .captured(let id):
-                Label("HTTPS traffic captured — JoesProxy is intercepting successfully.", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    Button("View in JoesProxy") {
-                        viewModel.selectSessionFromUser(id)
-                        isPresented = false
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    Button("Test Again") { viewModel.startMacVerify() }
-                        .buttonStyle(.link)
-                        .controlSize(.small)
-                }
-
-            case .noTrafficDetected:
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("No traffic detected within 15 seconds.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(HelpDocumentation.text("setup-macos", section: "p8"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button("Try Again") { viewModel.startMacVerify() }
-                        .buttonStyle(.borderedProminent)
-                }
+            case .ready: return .toDo
+            case .watching: return .working("Watching…")
+            case .captured: return .verified("Traffic seen")
+            case .noTrafficDetected: return .needsAttention("No traffic yet")
             }
+        }
+    }
+
+    private func expansion(_ step: Step) -> Binding<Bool> {
+        Binding(get: { expandedStep == step.rawValue },
+                set: { expandedStep = $0 ? step.rawValue : nil })
+    }
+
+    // MARK: - Details
+
+    @ViewBuilder
+    private func details(_ step: Step) -> some View {
+        switch step {
+        case .createRootCA: createDetails
+        case .installInKeychain: installDetails
+        case .trustCertificate: trustDetails
+        case .checkTraffic: verifyDetails
+        }
+    }
+
+    @ViewBuilder
+    private var createDetails: some View {
+        if workflowState == .needsCleanup {
+            SetupNote(text: viewModel.certificateStatusGuidance, systemImage: "exclamationmark.triangle")
+            Button(viewModel.certificateSetupEntryPointTitle) { presentationState.presentCertificateSetup() }
+                .buttonStyle(.borderedProminent)
+            SetupNote(text: "Opens the full certificate tools, where Reset Certificate State clears the old certificate.")
+        } else if needsUnlock {
+            SetupNote(text: "The certificate exists, but its private signing key is locked in your login keychain.",
+                      systemImage: "lock")
+            Button("Unlock Certificate Authority", action: viewModel.unlockCertificateAuthority)
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isUnlockingCertificateAuthority)
+            SetupNote(text: "macOS asks for your login password so JoesProxy can use its signing key. This is a different macOS action from trusting the certificate in step 3.")
+            if let message = viewModel.certificateUnlockMessage {
+                Text(message).fixedSize(horizontal: false, vertical: true)
+            }
+            KeychainSetupExample(step: .unlock)
+        } else if viewModel.rootCertificate == nil && !isInstalledInKeychain {
+            Button("Create Root CA") { viewModel.createOrLoadRootCertificate() }
+                .buttonStyle(.borderedProminent)
+            SetupNote(text: "Creates the certificate on this Mac. Nothing is installed or trusted yet.")
+        } else {
+            doneLine("Created \(viewModel.configuration.certificateLabel).")
+        }
+    }
+
+    @ViewBuilder
+    private var installDetails: some View {
+        if isInstalledInKeychain {
+            doneLine("The certificate is in your login keychain.")
+        } else if workflowState == .notSetUp && viewModel.rootCertificate != nil {
+            Button("Install in Login Keychain") { viewModel.installRootCertificate() }
+                .buttonStyle(.borderedProminent)
+            SetupNote(text: "Adds the certificate to your login keychain. It is not trusted until step 3.")
+        } else {
+            SetupNote(text: "Finish step 1 first.")
+        }
+    }
+
+    @ViewBuilder
+    private var trustDetails: some View {
+        switch workflowState {
+        case .ready:
+            doneLine("macOS trusts the certificate. HTTPS inspection is ready.")
+        case .installedTrustRequired where viewModel.isTrustingCertificate:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Waiting for you to approve the macOS password dialog…")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .installedTrustRequired:
+            HStack(spacing: 8) {
+                Button("Trust Root CA") { viewModel.trustRootCertificate() }
+                    .buttonStyle(.borderedProminent)
+                Button("Refresh Status") { viewModel.refreshCertificateStatus() }
+            }
+            SetupNote(text: "macOS asks for your login password, then sets the certificate to Always Trust. Refresh Status only rereads the keychain.")
+            Button("Why trust is required") { openHelpTopic(.certificateSetup) }
+                .buttonStyle(.link)
+            Text("Or trust it yourself in Keychain Access:")
+                .font(.callout.weight(.medium))
+            OpenKeychainAccessButton()
+            SetupInstructionList(steps: [
+                "Select the login keychain, then Certificates.",
+                "Double-click \(viewModel.configuration.certificateLabel).",
+                "Open Trust and set When using this certificate to Always Trust.",
+                "Close the window and enter your password if asked.",
+                "Return here and click Refresh Status.",
+            ])
+            KeychainSetupExample(step: .findCertificate)
+            KeychainSetupExample(step: .trustCertificate)
+        default:
+            SetupNote(text: "Finish steps 1 and 2 first.")
+        }
+    }
+
+    @ViewBuilder
+    private var verifyDetails: some View {
+        switch viewModel.macVerifyResult {
+        case .ready:
+            if workflowState == .ready {
+                Button("Run Verify Test") { viewModel.startMacVerify() }
+                    .buttonStyle(.borderedProminent)
+                SetupNote(text: "Opens a test page in your browser and watches JoesProxy for its request for 15 seconds.")
+            } else {
+                SetupNote(text: "Finish steps 1 to 3 first.")
+            }
+        case .watching:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Opening the test page and watching for its request…")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Cancel") { viewModel.cancelMacVerify() }
+        case .captured(let id):
+            doneLine("The test request from this Mac came through JoesProxy.")
+            HStack {
+                Button("View in JoesProxy") {
+                    viewModel.selectSessionFromUser(id)
+                    isPresented = false
+                }
+                Button("Test Again") { viewModel.startMacVerify() }
+                    .buttonStyle(.link)
+            }
+        case .noTrafficDetected:
+            Label("No request from this Mac in 15 seconds.", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+            SetupNote(text: "Make sure the proxy is running and this Mac's traffic goes through it. See Troubleshooting below.")
+            Button("Try Again") { viewModel.startMacVerify() }
+                .buttonStyle(.borderedProminent)
         }
     }
 
     // MARK: - Troubleshooting
 
-    private var troubleshootingDisclosure: some View {
-        DisclosureGroup("Troubleshooting") {
-            VStack(alignment: .leading, spacing: 12) {
-                troubleshootingRow(
-                    "Status doesn't update after trusting",
-                    "Confirm the trust change was saved in the login keychain. Tap Refresh Status or close and reopen the setup sheet."
-                )
-                troubleshootingRow(
-                    "Trust Root CA button shows an error",
-                    "macOS may reject this if JoesProxy is running in the App Sandbox or the login keychain is locked. Use the manual Keychain Access steps instead."
-                )
-                troubleshootingRow(
-                    "HTTPS still fails",
-                    "Ensure the certificate shows Always Trust in Keychain Access. Restart the app making the request."
-                )
-                troubleshootingRow(
-                    "Certificate not found in Keychain Access",
-                    "Re-run Install in Login Keychain from Step 2 above."
-                )
-                troubleshootingRow(
-                    "Stale or duplicate certificate",
-                    "Use Reset Certificate State in the Certificate Setup sheet, then remove any leftover \(viewModel.configuration.certificateLabel) manually in Keychain Access."
-                )
-                Button("Troubleshoot missing HTTPS bodies or tunneled traffic") {
-                    openHelpTopic(.trafficStates)
-                }
+    private var troubleshootingContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            troubleshootingRow("Status doesn't change after trusting",
+                               "Check that the trust change was saved, then click Refresh Status in step 3.")
+            troubleshootingRow("Trust Root CA shows an error",
+                               "The login keychain may be locked, or macOS blocked the change. Use the Keychain Access steps in step 3.")
+            troubleshootingRow("The certificate isn't in Keychain Access",
+                               "Install it again in step 2.")
+            troubleshootingRow("HTTPS still fails",
+                               "Check that Keychain Access shows Always Trust, then restart the app making the request.")
+            troubleshootingRow("Old or duplicate certificates",
+                               "Use Reset Certificate State in \(viewModel.certificateSetupEntryPointTitle), then delete any leftover \(viewModel.configuration.certificateLabel) in Keychain Access.")
+            Button("More help with missing HTTPS bodies or tunneled traffic") { openHelpTopic(.trafficStates) }
                 .buttonStyle(.link)
-            }
-            .padding(.top, 4)
         }
-    }
-
-    // MARK: - Helpers
-
-    private func instructionStep(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("\(number).")
-                .fontWeight(.medium)
-                .frame(width: 20, alignment: .trailing)
-            Text(text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        .padding(.top, 6)
     }
 
     private func troubleshootingRow(_ issue: String, _ resolution: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(issue)
-                .fontWeight(.medium)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(issue).fontWeight(.medium)
             Text(resolution)
-                .font(.subheadline)
+                .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Shared pieces
+
+    private func doneLine(_ text: String) -> some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        }
     }
 
     private func openHelpTopic(_ topic: MainWindowHelpTopic) {

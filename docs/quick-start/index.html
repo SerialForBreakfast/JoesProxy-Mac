@@ -37,34 +37,44 @@
         <span class="hero-eyebrow">Setup & Orientation</span>
         <h1 class="hero-title">Capture your first real request</h1>
         <p class="hero-support">
-          Start the proxy, route your target application, and verify that traffic appears in the live table. Add HTTPS body decryption or an AI agent after your baseline capture is working.
+          Use Guided Setup &amp; Repair to verify capture on this Mac. You can skip device and agent setup.
         </p>
       </div>
     </section>
 
-    <!-- 4-Step Verified Workflow -->
+    <!-- Guided Setup &amp; Repair -->
     <section class="section section-alt">
       <div class="container">
-        <div class="steps-row">
+        <div class="grid-3">
           <div class="step-card">
             <div class="step-number">Step 1</div>
-            <h3 class="step-title">Start the Proxy</h3>
-            <p class="step-desc">Open JoesProxy and select <strong>Start Proxy</strong>. Confirm the status pill reports Running (default port <code>9090</code>).</p>
+            <h3 class="step-title">Certificate</h3>
+            <p class="step-desc">Choose HTTP only or follow the trust steps to inspect HTTPS on this Mac.</p>
           </div>
           <div class="step-card">
             <div class="step-number">Step 2</div>
-            <h3 class="step-title">Route Your Target</h3>
-            <p class="step-desc">Point your Mac, Simulator, phone, or Docker container to the proxy host and port.</p>
+            <h3 class="step-title">Proxy</h3>
+            <p class="step-desc">Start the proxy and check the listening port (default <code>9090</code>). Choose separately whether to route this Mac through it.</p>
           </div>
           <div class="step-card">
             <div class="step-number">Step 3</div>
-            <h3 class="step-title">Verify First Session</h3>
-            <p class="step-desc">Perform an action in your app and confirm the new request appears in the live capture table.</p>
+            <h3 class="step-title">Verify Capture</h3>
+            <p class="step-desc">Run a fresh HTTP test. For HTTPS, confirm that JoesProxy inspected the request. Refreshing status alone sends no test traffic.</p>
           </div>
           <div class="step-card">
             <div class="step-number">Step 4</div>
-            <h3 class="step-title">Add HTTPS / AI Agent</h3>
-            <p class="step-desc">Install the root CA when you need decrypted payloads, or enable MCP on port 9091 for AI pairing.</p>
+            <h3 class="step-title">Devices</h3>
+            <p class="step-desc">For another device, follow its guide and open the temporary test link on that device. Otherwise choose Skip device setup.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-number">Step 5</div>
+            <h3 class="step-title">Agent/CLI</h3>
+            <p class="step-desc">Skip this step to use the app on its own. To connect an agent, enroll the client and verify its connection.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-number">Step 6</div>
+            <h3 class="step-title">Ready</h3>
+            <p class="step-desc">Review any unresolved checks, then choose Open captured traffic. Try an action in your app and find its request in the table.</p>
           </div>
         </div>
       </div>
@@ -165,8 +175,8 @@ docker run -e HTTP_PROXY="http://host.docker.internal:9090" \
           <ol style="margin-left: 20px; color: var(--text-secondary); line-height: 1.8; font-size: 0.9375rem;">
             <li>In JoesProxy, open <strong>MCP > Open MCP Management</strong> (<code>⌘⌥M</code>) and click <strong>Start MCP Server</strong> (default port <code>9091</code>).</li>
             <li>Configure your agent client to connect to <code>http://127.0.0.1:9091/mcp</code>.</li>
-            <li>Verify connectivity by running <code>joesproxyctl doctor</code> in terminal.</li>
-            <li>Prompt your agent in natural language to inspect traffic or propose mutation rules.</li>
+            <li>Enroll the client in MCP Management and review its permissions. Ask that client to read <code>runtime_status</code> to verify its connection.</li>
+            <li>Use <code>joesproxyctl doctor</code> for CLI diagnostics. Each agent connection needs its own check.</li>
           </ol>
         </div>
       </div>

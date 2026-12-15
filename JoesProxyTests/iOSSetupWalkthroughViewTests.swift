@@ -1,32 +1,19 @@
 import XCTest
 @testable import JoesProxy
 
-/// Covers the `x-safari-` URL scheme transform used to force the profile-install QR code to open
-/// specifically in Safari, regardless of the device's default browser — `.mobileconfig` profile
-/// installation only triggers from Safari, so a scan landing in Chrome/Firefox/Edge previously just
-/// downloaded an inert file instead of prompting install.
+/// The profile-install QR code encodes the plain web link. The iOS Camera app showed "No usable
+/// data" for the `x-safari-` prefix it used to carry.
 final class iOSSetupWalkthroughViewTests: XCTestCase {
-    func testSafariForcedURLStringPrefixesHTTPURL() {
+    func testProfileQRCodeEncodesThePlainHTTPLink() {
         let url = URL(string: "http://192.168.1.5:8765/profile")!
-        XCTAssertEqual(
-            iOSSetupWalkthroughView.safariForcedURLString(for: url),
-            "x-safari-http://192.168.1.5:8765/profile"
-        )
+        XCTAssertEqual(iOSSetupWalkthroughView.profileQRCodeString(for: url), "http://192.168.1.5:8765/profile")
     }
 
-    func testSafariForcedURLStringPrefixesHTTPSURL() {
-        let url = URL(string: "https://joesproxy.local/profile.mobileconfig")!
-        XCTAssertEqual(
-            iOSSetupWalkthroughView.safariForcedURLString(for: url),
-            "x-safari-https://joesproxy.local/profile.mobileconfig"
-        )
-    }
-
-    func testSafariForcedURLStringPreservesQueryAndPath() {
-        let url = URL(string: "http://192.168.1.5:8765/profile?token=abc123")!
-        XCTAssertEqual(
-            iOSSetupWalkthroughView.safariForcedURLString(for: url),
-            "x-safari-http://192.168.1.5:8765/profile?token=abc123"
-        )
+    func testProfileQRCodeKeepsPathAndQueryAndAddsNoCustomScheme() {
+        for raw in ["https://joesproxy.local/profile.mobileconfig", "http://192.168.1.5:8765/profile?token=abc123"] {
+            let encoded = iOSSetupWalkthroughView.profileQRCodeString(for: URL(string: raw)!)
+            XCTAssertEqual(encoded, raw)
+            XCTAssertTrue(encoded.hasPrefix("http://") || encoded.hasPrefix("https://"))
+        }
     }
 }

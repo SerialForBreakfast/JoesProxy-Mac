@@ -7,6 +7,13 @@ struct SetupPageScreenshotFixture: View {
     static let isEnabled = UITestLaunchConfiguration.current?.fixture == .demoSessions
         && ProcessInfo.processInfo.arguments.contains("--ui-test-capture-setup-pages")
 
+    static var requestedColorScheme: ColorScheme {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-AppleInterfaceStyle"),
+              arguments.indices.contains(index + 1) else { return .dark }
+        return arguments[index + 1] == "Light" ? .light : .dark
+    }
+
     let section: GuidedSetupSection
     @State private var receipt = ""
 

@@ -26,7 +26,10 @@ struct SetupTrafficProbe: Sendable {
     }
 
     func send(port: UInt16) async throws -> Int {
-        try await withCheckedThrowingContinuation { continuation in
+        let owner = SetupProbeProcessOwner()
+        return try await withTaskCancellationHandler {
+          try Task.checkCancellation()
+          return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
                 let output = Pipe()
@@ -40,7 +43,7 @@ struct SetupTrafficProbe: Sendable {
                 process.standardOutput = output
                 process.standardError = FileHandle.nullDevice
                 do {
-                    try process.run()
+                    try owner.run(process)
                     process.waitUntilExit()
                     guard process.terminationStatus == 0 else {
                         throw NSError(domain: "SetupTrafficProbe", code: Int(process.terminationStatus),
@@ -53,6 +56,25 @@ struct SetupTrafficProbe: Sendable {
                     continuation.resume(returning: status)
                 } catch { continuation.resume(throwing: error) }
             }
-        }
+          }
+        } onCancel: { owner.cancel() }
+    }
+}
+
+/// Owns only this fixed probe process; cancellation never affects other apps or clients.
+private final class SetupProbeProcessOwner: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+    func run(_ value: Process) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard !cancelled else { throw CancellationError() }
+        process = value
+        try value.run()
+    }
+    func cancel() {
+        lock.lock(); defer { lock.unlock() }
+        cancelled = true
+        if let process, process.isRunning { process.terminate() }
     }
 }

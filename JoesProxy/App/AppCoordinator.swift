@@ -64,6 +64,8 @@ final class AppCoordinator {
     let previousRunDiagnosticsCoordinator: PreviousRunDiagnosticsCoordinator
     let uploadSpoolService: UploadSpoolService
     let compactModeController: CompactModeController
+    /// Manual device setup steps the user confirmed, kept across launches.
+    let deviceSetupConfirmations: DeviceSetupConfirmationStore
     let sessionStartCoordinator: SessionStartCoordinator
     let collectionMockAuthoringService: CollectionMockAuthoringService
     let mockIconSuggestionService: any MockIconSuggesting
@@ -210,8 +212,13 @@ final class AppCoordinator {
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("JoesProxy/Diagnostics", isDirectory: true)
         // Unscoped unit and UI-test processes never write previous-run history to the user's Application Support.
+#if AGW4_AGENT_TARGET
+        let isUITestProcess = false
+#else
+        let isUITestProcess = UITestLaunchConfiguration.current != nil
+#endif
         let persistsPreviousRunDiagnostics = storageScope != nil
-            || (NSClassFromString("XCTestCase") == nil && UITestLaunchConfiguration.current == nil)
+            || (NSClassFromString("XCTestCase") == nil && !isUITestProcess)
         let previousRunStore = diagnosticsDirectory.flatMap { root in
             persistsPreviousRunDiagnostics
                 ? PreviousRunDiagnosticsStore(
@@ -637,6 +644,14 @@ final class AppCoordinator {
         resolvedMCPServerController.protocolService.setTransportEvidenceProvider { [resolvedCaptureTransportDiagnostics] id in
             resolvedCaptureTransportDiagnostics.evidence(for: id)
         }
+        resolvedMCPServerController.setupFlow.configure(configuration: resolvedConfiguration,
+            runtime: resolvedProxyRuntime, readCertificate: {
+                if let reader = resolvedCertificateStatusReader { return await reader.readStatus() }
+                let root = resolvedCertificateAuthority.currentRootCertificate()
+                return CertificateStatusSnapshot(rootCertificate: root,
+                    trustStatus: root == nil ? .notInstalled : resolvedTrustInstaller.installationStatus(for: resolvedConfiguration.certificateLabel))
+            }, sessions: { resolvedSessionStore.sessions },
+            captureEpoch: { resolvedSessionStore.liveCaptureEpoch.current })
         resolvedMCPServerController.protocolService.setRuntimeControlHandler {
             [weak resolvedProxyRuntime, weak resolvedMCPServerController, weak resolvedConfiguration] action in
             guard let resolvedProxyRuntime, let resolvedMCPServerController else {
@@ -887,6 +902,7 @@ final class AppCoordinator {
 #else
         onInspectorPresentationChanged = { _ in }
 #endif
+        self.deviceSetupConfirmations = DeviceSetupConfirmationStore(defaults: storageScope?.defaults ?? .standard)
         self.compactModeController = CompactModeController(
             monitoringViewModel: monitoringViewModel,
             configuration: resolvedConfiguration,

@@ -1,6 +1,6 @@
 ## Capability coverage and release scope
 
-Documentation review: 2026-10-29 (source guidance after the 1.8.2 candidate; re-export from the installed build).
+Documentation review: 2026-12-12. Re-export from the installed build after upgrading.
 The installed app and its exported manifest are authoritative;
 repository changes are not proof that the running build contains them. Re-export the skill after
 upgrading. Keep metadata.version tied to the app version, not the documentation review date.

@@ -55,7 +55,7 @@ final class MCPMediaDiscoveryTests: XCTestCase {
         print("ANALYSIS_DISCOVERY_METRIC " + String(decoding: try JSONSerialization.data(withJSONObject: metrics, options: [.sortedKeys]), as: UTF8.self))
     }
     func testCapabilitiesRevisionReflectsCurrentToolAndDTOContract() {
-        XCTAssertEqual(MCPCapabilitiesRevision.current, 33)
+        XCTAssertEqual(MCPCapabilitiesRevision.current, 36)
         XCTAssertEqual(MCPCapabilityRouter.capability(forTool: "https_rules_get"), .httpsRulesInspect)
         XCTAssertEqual(MCPCapabilityRouter.capability(forTool: "https_rules_set"), .httpsRulesManage)
         XCTAssertEqual(MCPCapabilityRouter.capability(forTool: "effect_bundle_advance"), .enableRule)
@@ -382,6 +382,46 @@ final class MCPMediaDiscoveryTests: XCTestCase {
         XCTAssertTrue(coreNames.contains("client_cleanup_status"))
         XCTAssertFalse(coreNames.contains("media_context"))
     }
+
+    /// Every agent session pays for tool discovery before it does any work, so each toolset's
+    /// catalog is budgeted. Raise a ceiling only with a measured reason; prefer moving detail into
+    /// the tool reference that documentation_read serves.
+    func testDiscoveryCatalogsStayWithinPerToolsetByteBudgets() throws {
+        let stack = try makeProtocolStack()
+        var toolBytes: [String: Int] = [:]
+        var overages: [String] = []
+        for toolset in MCPToolset.allCases {
+            let entries = stack.protocolService.canonicalToolDescriptors(in: toolset)
+            let data = try JSONSerialization.data(withJSONObject: entries.map(\.descriptor), options: [.sortedKeys])
+            for entry in entries where toolBytes[entry.name] == nil {
+                toolBytes[entry.name] = try JSONSerialization.data(withJSONObject: entry.descriptor, options: [.sortedKeys]).count
+            }
+            print("EFFICIENCY_METRIC discovery-budget-v2 toolset=\(toolset.rawValue) tools=\(entries.count) bytes=\(data.count)")
+            if let ceiling = Self.discoveryByteCeilings[toolset], data.count > ceiling {
+                let largest = entries.max { (toolBytes[$0.name] ?? 0) < (toolBytes[$1.name] ?? 0) }?.name ?? "none"
+                overages.append("\(toolset.rawValue): \(data.count) > \(ceiling) bytes (largest tool: \(largest))")
+            }
+        }
+        for (rank, entry) in toolBytes.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key })
+            .prefix(20).enumerated() {
+            print("EFFICIENCY_METRIC discovery-budget-v2 rank=\(rank + 1) tool=\(entry.key) bytes=\(entry.value)")
+        }
+        let longDescriptions = MCPCapabilitiesManifestBuilder.productionTools.filter { $0.description.count > 160 }.map(\.name)
+        XCTAssertEqual(longDescriptions, [], "Keep tool descriptions to 160 characters; move detail to the tool reference")
+        XCTAssertEqual(Set(Self.discoveryByteCeilings.keys), Set(MCPToolset.allCases), "Every toolset needs a ceiling")
+        XCTAssertTrue(overages.isEmpty, overages.joined(separator: "; "))
+    }
+
+    /// Measured size plus 2% (capability revision 35, canonical descriptors with sorted keys).
+    /// Core was 41,902 bytes before the calculation schemas were flattened (revision 34: 30,498).
+    /// Revision 35 added ifResultDigest, rowFormat and result handles (+1,154 core bytes), traded
+    /// for the per-task savings in memlog/Research/Task-Benchmark-v1.md.
+    /// Revision 36 added llm_conversation_audit to media and advanced (+1,347 bytes each; media
+    /// 48,582 and advanced 50,714 measured), traded for the two LLM tasks in the same report.
+    private static let discoveryByteCeilings: [MCPToolset: Int] = [
+        .core: 32_286, .capture: 44_055, .mocking: 89_574, .media: 49_554,
+        .reproduction: 45_687, .advanced: 51_728, .all: 141_748
+    ]
 
     func testCanonicalDescriptorCacheIsCompleteAndStableAcrossRepeatedDiscovery() throws {
         let stack = try makeProtocolStack()

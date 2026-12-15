@@ -23,19 +23,43 @@ final class MCPLLMInspectionService {
 
     // MARK: - LLM Stream Inspection
 
+    enum Projection: String, CaseIterable, Sendable {
+        /// Sizes, counts, timing, tool names and provider-reported usage; no streamed content.
+        case summary
+        /// Adds every delta, the assembled text and tool-call arguments.
+        case full
+    }
+
+    /// The auditor does not read arrival times; it assumes 25 ms between chunks.
+    nonisolated static let timingMethod = "assumed_25ms_per_chunk; not measured arrival times"
+
     func llmStreamInspection(
         sessionIDs: [UUID] = [],
         configuredCanaries: [String] = [],
+        projection: Projection = .summary,
         policyRevision: MCPPolicyRevision
     ) throws -> [MCPLLMStreamReportDTO] {
-        let candidates: [SessionRecord]
-        if sessionIDs.isEmpty {
-            candidates = sessionStore.sessions
-        } else {
-            candidates = sessionStore.sessions.filter { sessionIDs.contains($0.id) }
-        }
+        Self.reports(for: streamCandidates(sessionIDs: sessionIDs), configuredCanaries: configuredCanaries,
+                     projection: projection, disclosure: disclosure(policyRevision: policyRevision))
+    }
 
+    /// Sessions to inspect; read on the main actor so the parsing can run elsewhere.
+    func streamCandidates(sessionIDs: [UUID]) -> [SessionRecord] {
+        if sessionIDs.isEmpty { return sessionStore.sessions }
+        let wanted = Set(sessionIDs)
+        return sessionStore.sessions.filter { wanted.contains($0.id) }
+    }
+
+    /// Parses stream bodies and builds reports. Reads no shared state, so it runs on the analysis
+    /// worker rather than the main actor.
+    nonisolated static func reports(
+        for candidates: [SessionRecord],
+        configuredCanaries: [String],
+        projection: Projection,
+        disclosure: MCPMediaDisclosureContextDTO
+    ) -> [MCPLLMStreamReportDTO] {
         var reports: [MCPLLMStreamReportDTO] = []
+        let full = projection == .full
 
         for session in candidates {
             if let report = LLMStreamAuditorEngine.auditSession(session: session, configuredCanaryTokens: configuredCanaries) {
@@ -49,33 +73,52 @@ final class MCPLLMInspectionService {
                     )
                 }
 
+                // The auditor returns calls in stream order.
                 let toolDTOs = report.toolCalls.map { tc in
                     MCPLLMToolCallDTO(
                         id: tc.id,
                         name: tc.name,
-                        argumentsJSON: tc.argumentsJSON,
+                        argumentsJSON: full ? tc.argumentsJSON : nil,
+                        argumentsBytes: tc.argumentsJSON.utf8.count,
                         isComplete: tc.isComplete
+                    )
+                }
+                let exchange = LLMExchangeParser.parse(session)
+                let usage = exchange?.usage.map { usage in
+                    MCPLLMReportedUsageDTO(
+                        provider: exchange?.provider.rawValue ?? "unknown",
+                        reportedInputTokens: usage.inputTokens,
+                        reportedCachedInputTokens: usage.cachedInputTokens,
+                        reportedCacheWriteTokens: usage.cacheWriteTokens,
+                        reportedOutputTokens: usage.outputTokens,
+                        reportedReasoningTokens: usage.reasoningTokens
                     )
                 }
 
                 reports.append(
                     MCPLLMStreamReportDTO(
                         sessionID: report.sessionID.uuidString,
+                        projection: projection.rawValue,
                         modelName: report.modelName,
                         format: report.format.rawValue,
+                        deltaCount: report.totalTokens,
                         totalTokens: report.totalTokens,
                         totalChunks: report.totalChunks,
+                        timingMethod: Self.timingMethod,
                         timeToFirstTokenMs: report.timeToFirstTokenMs,
                         totalStreamDurationMs: report.totalStreamDurationMs,
                         tokensPerSecond: report.tokensPerSecond,
                         interTokenJitterMs: report.interTokenJitterMs,
                         finishReason: report.finishReason,
-                        tokens: tokenDTOs,
-                        assembledText: report.assembledText,
+                        requestBytes: session.request.bodySize ?? session.request.bodyData?.count,
+                        responseBytes: session.response.flatMap { $0.bodySize ?? $0.bodyData?.count },
+                        reportedUsage: usage,
+                        tokens: full ? tokenDTOs : nil,
+                        assembledText: full ? report.assembledText : nil,
                         toolCalls: toolDTOs,
                         canaryViolations: report.canaryViolations,
                         qualityScore: report.qualityScore,
-                        disclosure: makeDisclosure(policyRevision: policyRevision)
+                        disclosure: disclosure
                     )
                 )
             }
@@ -123,13 +166,13 @@ final class MCPLLMInspectionService {
             faultKindDescription: rule.faultKind.description,
             isEnabled: rule.isEnabled,
             status: "Active LLM stream fault rule registered on proxy wire",
-            disclosure: makeDisclosure(policyRevision: policyRevision)
+            disclosure: disclosure(policyRevision: policyRevision)
         )
     }
 
     // MARK: - Helpers
 
-    private func makeDisclosure(policyRevision: MCPPolicyRevision) -> MCPMediaDisclosureContextDTO {
+    func disclosure(policyRevision: MCPPolicyRevision) -> MCPMediaDisclosureContextDTO {
         MCPMediaDisclosureContextDTO(
             captureEpoch: snapshotService.captureEpoch,
             policyRevision: policyRevision,

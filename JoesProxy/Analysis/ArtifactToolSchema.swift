@@ -11,14 +11,16 @@ enum ArtifactToolSchema {
             let filter = object(["startedAfter": ["type": "string", "format": "date-time"],
                 "startedBefore": ["type": "string", "format": "date-time"], "method": ["type": "string"],
                 "domain": ["type": "string"], "path": ["type": "string"]], required: ["startedAfter", "startedBefore"])
-            var schema = object(["filter": filter, "sessionIDs": ["type": "array", "minItems": 1, "maxItems": 256,
+            var schema = object(["filter": filter, "resultHandle": ["type": "string", "maxLength": 64],
+                "sessionIDs": ["type": "array", "minItems": 1, "maxItems": 256,
                 "uniqueItems": true, "items": ["type": "string", "format": "uuid"]],
-                "dataset": ["type": "string", "enum": ["responseJSON", "sessionMetadata"]],
-                "selectionPointer": livePointer, "operation": operation,
+                "dataset": ["type": "string", "enum": ["responseJSON", "sessionMetadata", "llmExchanges"],
+                            "description": "llmExchanges: filter or resultHandle only; needs body-read approval."],
+                "selectionPointer": livePointer, "operation": operation(liveWindow: true),
                 "operations": ["type": "array", "minItems": 1, "maxItems": 4, "items": operation],
                 "approval": ["type": "object"]],
                 required: ["dataset", "selectionPointer"])
-            schema["oneOf"] = [["required": ["sessionIDs"]], ["required": ["filter"]]]
+            schema["oneOf"] = [["required": ["sessionIDs"]], ["required": ["filter"]], ["required": ["resultHandle"]]]
             return schema
         case "artifact_inventory", "artifact_search":
             var fields: [String: Any] = ["handle": identity, "snapshotRevision": identity, "cursor": identity,
@@ -72,18 +74,27 @@ enum ArtifactToolSchema {
         ], required: ["fieldPointer"])
     }
 
-    private static var operation: [String: Any] {
-        ["oneOf": ArtifactCalculation.Kind.allCases.map { kind in
-            var properties: [String: Any] = ["kind": ["const": kind.rawValue], "where": predicateSchema]
-            var required = ["kind"]
-            if kind != .rowCount {
-                properties["fieldPointer"] = ["type": "string", "maxLength": 512]
-                required.append("fieldPointer")
-            }
-            if kind == .groupCount || kind == .topRows { properties["limit"] = ["type": "integer", "minimum": 1, "maximum": 20] }
-            if kind == .topRows { properties["order"] = ["type": "string", "enum": ["asc", "desc"]] }
-            return object(properties, required: required)
-        }]
+    private static var operation: [String: Any] { operation(liveWindow: false) }
+
+    /// One flat object instead of a per-kind oneOf: discovery pays for the predicate schema once,
+    /// not once per kind. The server still rejects any key that does not apply to the chosen kind.
+    /// `liveWindow` adds filtered capture_calculate's time-bucket key.
+    private static func operation(liveWindow: Bool) -> [String: Any] {
+        var properties: [String: Any] = [
+            "kind": ["type": "string", "enum": ArtifactCalculation.Kind.allCases.map(\.rawValue)],
+            "fieldPointer": ["type": "string", "maxLength": 512, "description": "Required except for rowCount."],
+            "where": predicateSchema,
+            "limit": ["type": "integer", "minimum": 1, "maximum": 20, "description": "groupCount and topRows."],
+            "order": ["type": "string", "enum": ["asc", "desc"], "description": "topRows only."],
+            "percentiles": ["type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true,
+                "items": ["type": "integer", "enum": ArtifactCalculation.Query.supportedPercentiles.sorted()],
+                "description": "numericSummary only."]
+        ]
+        if liveWindow {
+            properties["bucketSeconds"] = ["type": "integer", "minimum": 1, "maximum": 3600,
+                "description": "groupCount on /startedAtBucket only; at most 500 buckets."]
+        }
+        return object(properties, required: ["kind"])
     }
 
     private static func object(_ properties: [String: Any], required: [String]) -> [String: Any] {

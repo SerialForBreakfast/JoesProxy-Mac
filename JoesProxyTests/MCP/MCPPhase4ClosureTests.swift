@@ -4,6 +4,19 @@ import XCTest
 
 @MainActor
 final class MCPPhase4ClosureTests: XCTestCase {
+    func testSetupReadinessRequiresRecentUnrestrictedClientSession() throws {
+        let stack = try makeStack()
+        let service = stack.controller.protocolService
+        XCTAssertFalse(service.hasRecentSetupConnection())
+        _ = service.testRegisterSession(clientID: "not-enrolled")
+        XCTAssertFalse(service.hasRecentSetupConnection())
+        _ = service.testRegisterSession(clientID: stack.client.id)
+        XCTAssertTrue(service.hasRecentSetupConnection())
+        XCTAssertFalse(service.hasRecentSetupConnection(now: Date().addingTimeInterval(301)))
+        service.invalidateSessions(for: stack.client.id)
+        XCTAssertFalse(service.hasRecentSetupConnection())
+    }
+
     func testHTTPSRuleApprovalCannotCreateStandingGrant() throws {
         let stack = try makeStack()
         let request = stack.controller.approvalStore.createPendingRequest(clientID: stack.client.id,

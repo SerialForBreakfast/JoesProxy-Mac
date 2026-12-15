@@ -265,9 +265,8 @@ final class ScreenshotUITests: XCTestCase {
         ])
         app.launchJoesProxyForTesting()
 
-        let pathChoice = app.descendants(matching: .any)["firstRunPathChoiceView"]
-        XCTAssertTrue(pathChoice.waitForExistence(timeout: 5), "firstRunPathChoiceView should exist")
-        sleep(1)
+        XCTAssertTrue(app.identifiedElement("guidedSetupRepairView").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Set up HTTPS on this Mac"].waitForExistence(timeout: 3))
 
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 2), "App window should exist")
@@ -301,10 +300,12 @@ final class ScreenshotUITests: XCTestCase {
         app.launchJoesProxyForTesting()
         defer { app.terminate() }
 
-        let step1 = app.staticTexts["Profile Downloaded"]
-        XCTAssertTrue(step1.waitForExistence(timeout: 5), "iOS Setup guide should be presented")
-        let window = app.windows.containing(.staticText, identifier: "Profile Downloaded").firstMatch
+        let installStep = app.buttons["deviceSetupStep.2"]
+        XCTAssertTrue(installStep.waitForExistence(timeout: 5), "iOS Setup guide should be presented")
+        let window = app.windows.containing(.button, identifier: "deviceSetupStep.2").firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 2), "App window should exist")
+        // The reserved address appears as the Server value in the Wi-Fi proxy step.
+        window.buttons["deviceSetupStep.4"].click()
         XCTAssertTrue(window.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",
             "192.0.2.10", "192.0.2.10")).firstMatch.waitForExistence(timeout: 3))
         XCTAssertFalse(window.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "macbook.local")).firstMatch.exists)

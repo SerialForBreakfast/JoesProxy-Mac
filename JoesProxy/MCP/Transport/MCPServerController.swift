@@ -6,6 +6,7 @@ import Foundation
 /// Concurrency: `@MainActor` — starts/stops transport and exposes status to the management panel.
 @MainActor
 final class MCPServerController: ObservableObject {
+    let setupFlow = SetupFlowCoordinator()
     enum ServerState: Equatable {
         case stopped
         case starting

@@ -1,5 +1,10 @@
 # Public-source and candidate readiness
 
+For 1.9.4 (31), see [installer verification](1.9.4.md#installer-verification)
+and the [acceptance checklist](../VALIDATION.md#acceptance-record).
+
+## Historical publication record
+
 Revision November 9, 2026. Destination: **JoesProxy-Mac**, published November 9, 2026 as the
 public repository `SerialForBreakfast/JoesProxy-Mac` with release `1.9.0`. Private history remains
 separate. See [snapshot provenance](../PUBLIC-SNAPSHOT.md) for the checked publication status.

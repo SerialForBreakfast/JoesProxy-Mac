@@ -1,5 +1,18 @@
 ## Bundled JoesProxy CLI
 
+Use `joesproxyctl help` for installed syntax. Read `joesproxyctl docs read --topic reference-cli`
+for all command forms or `joesproxyctl docs read --topic reference-tools` for the MCP index.
+Use `joesproxyctl docs search --query "result handle"` to narrow the answer first.
+MCP and CLI have different entry points. Never infer a command from a tool name.
+
+- Check connectivity with `joesproxyctl doctor --json`. A stored login does not prove connectivity.
+- For examples use `joesproxyctl sessions search --status-code 503 --row-format table --retain-result`.
+  Read the returned columns. Pass the handle ID to `joesproxyctl capture calculate --result-handle <id> --dataset sessionMetadata --operation rowCount`.
+  After eviction or a stale handle, repeat the original search and disclose the new coverage.
+- For approved captured conversations use `joesproxyctl llm audit --result-handle <id> --finding-limit 5`
+  on a relevant search. Report repeated bytes and gaps. A repeated representation alone cannot establish wasted work.
+- Use `joesproxyctl toolset status` to check discovery. Change it only when needed with `joesproxyctl toolset select --name capture`.
+
 `joesproxyctl` is bundled at `JoesProxy.app/Contents/MacOS/joesproxyctl` for deterministic shell
 automation and compact machine-readable evidence. Enroll it as a separate **JoesProxy CLI** client
 in MCP Management, run `joesproxyctl auth login`, and paste the one-time credential at the hidden

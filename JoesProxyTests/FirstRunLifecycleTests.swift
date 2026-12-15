@@ -3,6 +3,36 @@ import XCTest
 
 @MainActor
 final class FirstRunLifecycleTests: XCTestCase {
+    func testDirectSetupResumesAndLeavingDoesNotInventCompletion() {
+        let configuration = makeConfiguration()
+        let state = AppPresentationState(configuration: configuration)
+        state.presentInitialGuidedSetupIfNeeded()
+        XCTAssertEqual(state.guidedSetupContext?.section, .certificate)
+        XCTAssertFalse(state.isFirstRunPathChoicePresented)
+        state.recordSetupPage(.devices)
+        let resumed = AppPresentationState(configuration: configuration)
+        resumed.presentInitialGuidedSetupIfNeeded()
+        XCTAssertEqual(resumed.guidedSetupContext?.section, .devices)
+        resumed.leaveSetupForWorkspace()
+        XCTAssertNil(configuration.onboardingProgressRecord.setupSection)
+        XCTAssertFalse(configuration.hasCompletedInitialGuidedSetupPresentation)
+        XCTAssertNotEqual(configuration.onboardingProgressRecord.lifecycle, .completed)
+        resumed.presentInitialGuidedSetupIfNeeded()
+        XCTAssertNil(resumed.guidedSetupContext)
+    }
+
+    func testSetupPromptIsTheBoundedGuideSectionAndHasNoCredential() throws {
+        let prompt = try XCTUnwrap(MCPSetupGuideContent.agentSetupPrompt)
+        XCTAssertTrue(MCPSetupGuideContent.markdown.contains(prompt))
+        XCTAssertTrue(prompt.contains("setup_readiness"))
+        XCTAssertTrue(prompt.contains("credentials"))
+        XCTAssertFalse(prompt.contains("Bearer "))
+        XCTAssertNil(MCPSetupGuideContent.agentSetupPrompt(in: "missing"))
+        XCTAssertNil(MCPSetupGuideContent.agentSetupPrompt(in: "<!-- agent-setup-prompt:start --><!-- agent-setup-prompt:end -->"))
+        XCTAssertNil(MCPSetupGuideContent.agentSetupPrompt(in: "<!-- agent-setup-prompt:start -->a<!-- agent-setup-prompt:end --><!-- agent-setup-prompt:start -->b<!-- agent-setup-prompt:end -->"))
+        XCTAssertNil(MCPSetupGuideContent.agentSetupPrompt(in: "<!-- agent-setup-prompt:start -->" + String(repeating: "x", count: 8001) + "<!-- agent-setup-prompt:end -->"))
+        XCTAssertEqual(GuidedSetupSection.allCases, [.certificate, .proxy, .verifyCapture, .devices, .mcpCLI, .ready])
+    }
 
     func testStartFirstCaptureWritesInProgressWithoutCompleting() {
         let configuration = makeConfiguration()

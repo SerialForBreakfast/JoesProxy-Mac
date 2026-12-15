@@ -3,6 +3,14 @@ import Foundation
 enum CLIArtifactArguments {
     private static let common: Set<String> = ["endpoint", "timeout", "approval-timeout", "receipt-output",
         "receipt-workflow", "receipt-version", "receipt-environment"]
+    /// Mirrors `LLMExchange` pointers in the app target; the server validates them again.
+    static let llmStringPointers: Set<String> = ["/provider", "/model", "/stopReason"]
+    static let llmNumericPointers: Set<String> = [
+        "/requestBytes", "/responseBytes", "/toolDefinitionBytes", "/toolDefinitionCount",
+        "/toolResultBytes", "/toolResultCount", "/toolCallCount",
+        "/reportedInputTokens", "/reportedCachedInputTokens", "/reportedCacheWriteTokens",
+        "/reportedOutputTokens", "/reportedReasoningTokens"
+    ]
 
     static func calculation(_ invocation: CLIInvocation, live: Bool) throws -> [String: Any] {
         let dataset = try required("dataset", invocation)
@@ -28,6 +36,25 @@ enum CLIArtifactArguments {
                     guard let limit = Int(text), (1...20).contains(limit) else { throw CLIError.invalidArguments("--limit must be 1...20.") }
                     operation["limit"] = limit
                 }
+            }
+            if operationName == "numericSummary" {
+                allowed.insert("percentiles")
+                if let text = invocation.options["percentiles"] {
+                    let values = text.split(separator: ",", omittingEmptySubsequences: false)
+                        .map { Int($0.trimmingCharacters(in: .whitespaces)) }
+                    guard !values.isEmpty, values.allSatisfy({ $0.map { [50, 90, 95, 99].contains($0) } ?? false }),
+                          Set(values.compactMap { $0 }).count == values.count else {
+                        throw CLIError.invalidArguments("--percentiles takes distinct values from 50,90,95,99.")
+                    }
+                    operation["percentiles"] = values.compactMap { $0 }
+                }
+            }
+            if live, operationName == "groupCount", invocation.options["field-pointer"] == "/startedAtBucket" {
+                allowed.insert("bucket-seconds")
+                guard let text = invocation.options["bucket-seconds"], let seconds = Int(text), (1...3600).contains(seconds) else {
+                    throw CLIError.invalidArguments("--bucket-seconds 1...3600 is required with --field-pointer /startedAtBucket.")
+                }
+                operation["bucketSeconds"] = seconds
             }
             if operationName == "topRows" {
                 allowed.insert("order")
@@ -69,17 +96,32 @@ enum CLIArtifactArguments {
             }
             result["operations"] = array
         }
-        if live && invocation.options["session-ids"] == nil {
+        if live, let handle = invocation.options["result-handle"] {
+            allowed.insert("result-handle")
+            guard ["sessionMetadata", "llmExchanges"].contains(dataset), invocation.options["session-ids"] == nil,
+                  invocation.options["started-after"] == nil, invocation.options["started-before"] == nil else {
+                throw CLIError.invalidArguments("--result-handle replaces --session-ids and the time window; use --dataset sessionMetadata or llmExchanges.")
+            }
+            result["resultHandle"] = handle
+            result["dataset"] = dataset
+        } else if live && invocation.options["session-ids"] == nil {
             let names = ["started-after": "startedAfter", "started-before": "startedBefore",
                          "path-contains": "path", "method": "method", "domain": "domain"]
             allowed.formUnion(names.keys)
             var filter: [String: String] = [:]
             for (option, key) in names { filter[key] = invocation.options[option] }
-            guard dataset == "sessionMetadata", filter["startedAfter"] != nil, filter["startedBefore"] != nil,
+            let pointer = invocation.options["field-pointer"] ?? ""
+            let metadataOperation = operationName == "rowCount"
+                || (operationName == "groupCount" && ["/statusCode", "/startedAtBucket"].contains(pointer))
+                || (operationName == "numericSummary" && ["/durationMs", "/responseBytes"].contains(pointer))
+            let llmOperation = operationName == "rowCount"
+                || (operationName == "groupCount" && (pointer == "/startedAtBucket"
+                    || Self.llmStringPointers.contains(pointer) || Self.llmNumericPointers.contains(pointer)))
+                || (operationName == "numericSummary" && Self.llmNumericPointers.contains(pointer))
+            guard filter["startedAfter"] != nil, filter["startedBefore"] != nil,
                   result["selectionPointer"] as? String == "",
-                  let operationName,
-                  operationName == "rowCount" || (operationName == "groupCount" && invocation.options["field-pointer"] == "/statusCode") else {
-                throw CLIError.invalidArguments("Filtered capture calculations require both time bounds and rowCount or groupCount on /statusCode.")
+                  (dataset == "sessionMetadata" && metadataOperation) || (dataset == "llmExchanges" && llmOperation) else {
+                throw CLIError.invalidArguments("Filtered capture calculations require both time bounds. sessionMetadata takes rowCount, groupCount on /statusCode or /startedAtBucket, or numericSummary on /durationMs or /responseBytes. llmExchanges takes rowCount, groupCount on /provider, /model, /stopReason or /startedAtBucket, or numericSummary on a byte, count or reported-token field.")
             }
             result["filter"] = filter
             result["dataset"] = dataset

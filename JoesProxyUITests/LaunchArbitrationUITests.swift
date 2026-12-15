@@ -12,7 +12,8 @@ final class LaunchArbitrationUITests: XCTestCase {
         XCTAssertTrue(app.identifiedElement("rollingCaptureRestoreSheet").waitForExistence(timeout: 8))
         XCTAssertFalse(app.identifiedElement("firstRunPathChoiceView").exists)
         app.buttons["rollingCaptureStartFreshButton"].click()
-        XCTAssertTrue(app.identifiedElement("firstRunPathChoiceView").waitForExistence(timeout: 8))
+        XCTAssertTrue(app.identifiedElement("guidedSetupRepairView").waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Set up HTTPS on this Mac"].exists)
     }
 
     @MainActor

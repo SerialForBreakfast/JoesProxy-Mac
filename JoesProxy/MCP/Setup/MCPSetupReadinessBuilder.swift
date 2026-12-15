@@ -112,7 +112,7 @@ enum MCPSetupReadinessBuilder {
             detail: "Remote profile installation cannot be observed by JoesProxy.",
             evidence: readinessState.profileDownloadObserved ? "profile_download_served" : nil,
             actor: .user,
-            nextHumanAction: "Open the downloaded profile on the target and confirm installation there.",
+            nextHumanAction: "Install the downloaded profile from Settings on the target, then click 'I installed the profile' in the device setup guide.",
             confidenceBoundary: "A generated or downloaded profile is not proof of installation or trust."
         ))
         checks.append(MCPSetupReadinessCheckDTO(
@@ -121,7 +121,7 @@ enum MCPSetupReadinessBuilder {
             detail: "Remote Wi-Fi proxy settings cannot be observed by JoesProxy.",
             evidence: nil,
             actor: .user,
-            nextHumanAction: "Confirm the target uses the current host and proxy port.",
+            nextHumanAction: "Set the target's Wi-Fi proxy to the Server and Port shown in the device setup guide, exactly as shown, then click 'I saved the proxy settings'.",
             confidenceBoundary: "Only a subsequent captured request can provide routing evidence."
         ))
 
@@ -149,7 +149,7 @@ enum MCPSetupReadinessBuilder {
                 detail: "JoesProxy observed a profile download response for the selected target flow.",
                 evidence: "profile_download_served",
                 actor: .app,
-                nextHumanAction: "Confirm profile installation and trust on the target.",
+                nextHumanAction: "Install the profile and turn on full trust on the target, then confirm each step in the device setup guide.",
                 confidenceBoundary: "Download delivery does not prove installation or trust."
             )
         }
@@ -159,7 +159,7 @@ enum MCPSetupReadinessBuilder {
             detail: "(target.rawValue) device setup requires a human confirmation.",
             evidence: nil,
             actor: .user,
-            nextHumanAction: "Complete the target's manual proxy and certificate steps in Guided Setup.",
+            nextHumanAction: "Complete the unchecked steps in the target's device setup guide and confirm each one there.",
             confidenceBoundary: "JoesProxy cannot observe remote configuration directly."
         )
     }

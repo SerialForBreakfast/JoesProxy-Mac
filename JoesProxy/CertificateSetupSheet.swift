@@ -432,12 +432,14 @@ struct OpenKeychainAccessButton: View {
 
 struct CertificateApprovalChecklist: View {
     @ObservedObject var model: ProxyViewModel
+    var readinessRows: [SetupReadinessRow] = []
 
     var body: some View {
         let state = model.certificateWorkflowState
         let accessible = model.rootCertificate?.privateKeyData != nil && !model.certificateAuthorityNeedsUnlock
         let installed = state == .installedTrustRequired || state == .ready
         let hasIdentity = model.rootCertificate != nil || model.certificateAuthorityNeedsUnlock
+        let ready = readinessRows.isEmpty ? state == .ready : readinessRows.allSatisfy { $0.status == .verified }
         VStack(alignment: .leading, spacing: 8) {
             step("1. Create the signing identity", done: hasIdentity)
             if !hasIdentity && state == .notSetUp {
@@ -467,10 +469,11 @@ struct CertificateApprovalChecklist: View {
                 Button("Install in Login Keychain", action: model.installRootCertificate)
                     .disabled(!accessible)
                 if !accessible { Text("Requires an accessible signing identity.") }
+                Text("This step adds the certificate without a macOS dialog.")
             }
             step("4. Approve trust for this root in macOS", done: state == .ready)
             if state == .installedTrustRequired {
-                Text("Trust is separate from permission to read the signing key. Choose Trust Root CA and confirm in the macOS dialog, or set trust manually in Keychain Access.")
+                Text("Trust is separate from permission to read the signing key. When you choose Trust Root CA, macOS asks for your Mac login password or Touch ID to change Certificate Trust Settings. Enter it only in that macOS dialog. Setting trust manually in Keychain Access asks for the same password.")
                 Button(model.isTrustingCertificate ? "Waiting for macOS…" : "Trust Root CA", action: model.trustRootCertificate)
                     .disabled(model.isTrustingCertificate)
                 Text("For manual setup, select login, find \(model.configuration.certificateLabel), and compare its SHA-256 fingerprint before changing Trust. Close the certificate window to save.")
@@ -481,8 +484,10 @@ struct CertificateApprovalChecklist: View {
                 KeychainSetupExample(step: .findCertificate)
                 KeychainSetupExample(step: .trustCertificate)
                 Button("Check Again", action: { model.refreshCertificateStatus() })
-            } else if state == .ready {
+            } else if state == .ready && ready {
                 Text("Ready for HTTPS inspection. Verify a captured response on the Verify Capture tab.")
+            } else if state == .ready {
+                Text("Certificate evidence needs attention. Review validity and Advanced certificate settings, then Check again.")
             } else if state == .needsCleanup {
                 Button("Review Certificate Reset…", action: model.confirmResetCertificateState)
             } else {
@@ -495,7 +500,12 @@ struct CertificateApprovalChecklist: View {
     }
 
     private func step(_ title: String, done: Bool) -> some View {
-        SetupStep(title, done ? .complete : .needsAttention)
+        let id = title.hasPrefix("1.") ? "certificate.validity" : title.hasPrefix("2.") ? "certificate.key" :
+            title.hasPrefix("3.") ? "certificate.install" : title.hasPrefix("4.") ? "certificate.trust" : ""
+        return Group {
+            if let row = readinessRows.first(where: { $0.id == id }) { SetupStatusRowView(row: row) }
+            else { SetupStep(title, done ? .complete : .needsAttention) }
+        }
     }
 }
 

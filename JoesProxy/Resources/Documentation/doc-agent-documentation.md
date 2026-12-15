@@ -4,7 +4,9 @@
 
 Call documentation_list or documentation_search, then documentation_read with the returned topic and optional section. Follow nextCursor with identical query arguments. Read the scope and safety context before acting. Prefer bounded sections over the entire diagnostic playbook.
 
-Source revision 2026-10-29: in MCP Management, the human starts the server, enrolls the agent,
+For 1.9.4, start with the setup topic. The manual path is Certificate → Proxy → Verify Capture → Devices → Agent/CLI → Ready. Ask which target matters. Use runtime_status and setup_readiness for that target after connecting. Explain the next blocker and stop when the request is verified. Never ask for a credential in chat.
+
+In MCP Management, the human starts the server, enrolls the agent,
 selects disclosure and exports its connection configuration and Skill. The agent verifies the
 running identity and uses agent_toolset_status / agent_toolset_select to narrow discovery.
 Select all when checking coverage; joesproxy://agent/capabilities exposes the full runtime catalog.
@@ -17,6 +19,10 @@ for specialized or otherwise unlisted operations. Search first and read only the
 Available schemas and grants are authoritative; a static skill is not proof every feature is callable.
 
 ## Offline CLI {#offline}
+
+Use `joesproxyctl help` for the installed command forms. Search first, then read the matching section of `reference-cli` or `reference-tools`. Use `tool_find` for live MCP discovery. The two interfaces have different names and capabilities.
+
+For one failure, use sessions_search with a narrow filter. For counts and latency, use capture_calculate with a bounded window. For repeated data in approved captured conversations, use llm_conversation_audit or `joesproxyctl llm audit`. Check coverage and omissions before reporting totals. Repeat the original query when its handle is stale. A removed session cannot be counted from a stale handle.
 
 The bundled CLI supports docs list, docs search --query "missing body", and docs read --topic workflow-evidence. Documentation defaults to offline; no credential access, app launch or MCP connection is required. Use --format json for structured output. If copying the CLI alone, retain its app resource package or use a complete installation.
 

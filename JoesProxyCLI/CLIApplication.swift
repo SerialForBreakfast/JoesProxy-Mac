@@ -2373,6 +2373,30 @@ final class CLIApplication {
                 client, name: "get_fault_bisection_report", arguments: ["graphID": graphID], invocation: invocation
             ))
 
+        case ["llm", "audit"]:
+            var arguments: [String: Any] = [:]
+            if let handle = invocation.options["result-handle"] {
+                arguments["resultHandle"] = handle
+            } else if let ids = invocation.options["session-ids"] {
+                arguments["sessionIDs"] = ids.split(separator: ",").map(String.init)
+            } else {
+                guard let after = invocation.options["started-after"], let before = invocation.options["started-before"] else {
+                    throw CLIError.invalidArguments("llm audit requires --started-after and --started-before, --session-ids, or --result-handle.")
+                }
+                var filter = ["startedAfter": after, "startedBefore": before]
+                for (option, key) in ["path-contains": "path", "method": "method", "domain": "domain"] {
+                    if let value = invocation.options[option] { filter[key] = value }
+                }
+                arguments["filter"] = filter
+            }
+            if let raw = invocation.options["finding-limit"] {
+                guard let limit = Int(raw), (1...25).contains(limit) else {
+                    throw CLIError.invalidArguments("--finding-limit must be a whole number from 1 to 25.")
+                }
+                arguments["findingLimit"] = limit
+            }
+            if invocation.flags.contains("include-timeline") { arguments["includeTimeline"] = true }
+            return success(commandName, try await runTool(client, name: "llm_conversation_audit", arguments: arguments, invocation: invocation))
         case ["llm", "stream", "inspect"]:
             var arguments: [String: Any] = [:]
             if let ids = invocation.options["session-ids"] {
@@ -2380,6 +2404,12 @@ final class CLIApplication {
             }
             if let canaries = invocation.options["canaries"] {
                 arguments["configuredCanaries"] = canaries.split(separator: ",").map(String.init)
+            }
+            if let projection = invocation.options["projection"] {
+                guard ["summary", "full"].contains(projection) else {
+                    throw CLIError.invalidArguments("--projection must be summary or full.")
+                }
+                arguments["projection"] = projection
             }
             return success(commandName, try await runTool(client, name: "llm_stream_inspection", arguments: arguments, invocation: invocation))
         case ["llm", "stream", "fault", "propose"]:
@@ -2782,9 +2812,9 @@ final class CLIApplication {
                 case .serverUnavailable, .staleSession:
                     lastError = error
                     try await sleep(1_000_000_000)
-                case .rateLimited:
+                case .rateLimited(_, let retryAfterSeconds):
                     lastError = error
-                    try await sleep(2_000_000_000)
+                    try await sleep(Self.rateLimitBackoffNanoseconds(retryAfterSeconds: retryAfterSeconds))
                 default:
                     throw error
                 }
@@ -2793,6 +2823,12 @@ final class CLIApplication {
         throw CLIError.timedOut(
             "JoesProxy MCP did not become ready before the timeout. Ensure 'Allow JoesProxy CLI to start MCP' is enabled. Last error: \(lastError?.message ?? "unavailable")."
         )
+    }
+
+    /// Honors the server's retry interval, clamped to 1–60 s; 2 s when the server gave none.
+    static func rateLimitBackoffNanoseconds(retryAfterSeconds: Int?) -> UInt64 {
+        let seconds = min(max(retryAfterSeconds ?? 2, 1), 60)
+        return UInt64(seconds) * 1_000_000_000
     }
 
     private func doctorFailure(for error: CLIError) -> (state: String, recommendedCommand: String) {
@@ -3523,6 +3559,9 @@ final class CLIApplication {
         if invocation.flags.contains("include-auth-chain") {
             arguments["includeAuthChain"] = true
         }
+        if let format = invocation.options["row-format"] { arguments["rowFormat"] = format }
+        if invocation.flags.contains("retain-result") { arguments["retainResult"] = true }
+        if let handle = invocation.options["result-handle"] { arguments["resultHandle"] = handle }
         return arguments
     }
 
@@ -3710,14 +3749,15 @@ final class CLIApplication {
       joesproxyctl capture restore-rolling
       joesproxyctl capture marker --name <marker-name> [--detail <text>] [--label <text>]
       joesproxyctl capture activity (--since-marker <session-id> | --since-sequence <n>) [--rule <override-id>] [--limit <n>]
-      joesproxyctl sessions list|search [filters] [--status-code <n>] [--status-class 2xx|3xx|4xx|5xx|error|non200] [--min-duration-ms <ms>] [--has-override-hit|--no-override-hit] [--body-available|--no-body-available] [--deduplicate-by endpoint] [--include-auth-chain]
+      joesproxyctl sessions list|search [filters] [--status-code <n>] [--status-class 2xx|3xx|4xx|5xx|error|non200] [--min-duration-ms <ms>] [--has-override-hit|--no-override-hit] [--body-available|--no-body-available] [--deduplicate-by endpoint] [--include-auth-chain] [--row-format table] [--retain-result] [--result-handle <id>]
       joesproxyctl device list
       joesproxyctl device alias <ip-address> (--name <friendly-name> | --clear)
       joesproxyctl session show <session-id>
         [--include-headers] [--include-response-headers] [--include-body]
         [--body-source response|request] [--header-source both|request|response]
       joesproxyctl session brief <session-id> [--selection-pointer /items] [--include-structure] [--field-pointers /p1,/p2] [--row-limit <1...50>]
-      joesproxyctl capture calculate --started-after <ISO8601> --started-before <ISO8601> [--method GET] [--domain <text>] [--path-contains <text>] --dataset sessionMetadata --operation rowCount
+      joesproxyctl capture calculate --started-after <ISO8601> --started-before <ISO8601> [--method GET] [--domain <text>] [--path-contains <text>] --dataset sessionMetadata (--operation rowCount | --operation groupCount --field-pointer /startedAtBucket --bucket-seconds <1...3600> | --operation numericSummary --field-pointer /durationMs [--percentiles 50,95,99])
+      joesproxyctl capture calculate --started-after <ISO8601> --started-before <ISO8601> [--path-contains <text>] --dataset llmExchanges (--operation groupCount --field-pointer /model | --operation numericSummary --field-pointer /toolDefinitionBytes)
       joesproxyctl capture calculate --session-ids <id,id> --dataset sessionMetadata --operation groupCount --field-pointer /statusCode [--where-pointer <p> --where-op <op> [--where-value <v>]]
       joesproxyctl capture calculate --session-ids <id> --dataset responseJSON --selection-pointer /items (--operation numericSummary --field-pointer /price | --operations-json <json-array>)
       joesproxyctl artifact brief --handle <handle> --snapshot-revision <revision> --record-index <ordinal> [--selection-pointer /items] [--include-structure]
@@ -3916,7 +3956,8 @@ final class CLIApplication {
       joesproxyctl hypothesis propose --name <text> --target-bug <text> --nodes <json-file>
       joesproxyctl hypothesis step --graph-id <uuid> [--evidence-matches] --evidence-summary <text>
       joesproxyctl hypothesis report --graph-id <uuid>
-      joesproxyctl llm stream inspect [--session-ids <id,id,...>] [--canaries <s1,s2,...>]
+      joesproxyctl llm stream inspect [--session-ids <id,id,...>] [--canaries <s1,s2,...>] [--projection summary|full]
+      joesproxyctl llm audit (--started-after <ISO8601> --started-before <ISO8601> [--path-contains <text>] | --session-ids <id,id,...> | --result-handle <id>) [--finding-limit <1...25>] [--include-timeline]
       joesproxyctl llm stream fault propose --name <text> --url-pattern <pattern> --fault-kind <kind>
         [--delay-ms <n>] [--target-token-index <n>]
       joesproxyctl fuzz permutation propose --name <text> --target-batch <text> --endpoints <json-file>

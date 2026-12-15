@@ -127,6 +127,7 @@
 				BookmarkPanelView.swift,
 				CertificateSetupSheet.swift,
 				Configuration/CaptionPlayerUITestView.swift,
+				Configuration/SetupPageScreenshotFixture.swift,
 				Configuration/UITestLaunchConfiguration.swift,
 				ContentView.swift,
 				ContractDiff/ContractDiffCardView.swift,
@@ -135,6 +136,7 @@
 				EffectBundles/CapturedMockAuthoringView.swift,
 				EffectBundles/EffectBundleActivationReviewView.swift,
 				EffectBundles/EffectBundleEvidenceView.swift,
+				EffectBundles/TransportAssetUITestScenario.swift,
 				FaultBisection/FaultBisectionCardView.swift,
 				FaultBisection/FaultBisectionSheet.swift,
 				GuidedSetupRepairView.swift,
@@ -176,7 +178,9 @@
 				SessionTimelineView.swift,
 				SessionToolbarViews.swift,
 				SettingsView.swift,
+				SetupLiveChecks.swift,
 				SimulatorSetupWalkthroughView.swift,
+				StartSurface/FirstRunPathChoiceView.swift,
 				StatefulMock/StatefulMockEntityBrowserView.swift,
 				StatefulMock/StatefulMockManagerView.swift,
 				SyntheticInjection/SyntheticInjectionCardView.swift,
@@ -754,6 +758,7 @@
 				DEVELOPMENT_TEAM = RWZ25NGH8K;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) *.orig *.rej";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = JoesProxy/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -782,6 +787,7 @@
 				DEVELOPMENT_TEAM = RWZ25NGH8K;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) *.orig *.rej";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = JoesProxy/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

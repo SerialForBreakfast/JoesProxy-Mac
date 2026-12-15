@@ -28,6 +28,8 @@ JoesProxy capture via joesproxyctl ┘
 
 ## Workflow
 
+For JoesProxy 1.9.4, use `joesproxyctl doctor --json` before starting a live investigation. Use `joesproxyctl docs read --topic reference-cli` for installed syntax. Narrow searches to the reproduction window and preserve skipped or missing evidence. Match explicit IDs before using timestamps as supporting context.
+
 For a status spike, use the same inclusive UTC window in the capture calculation and console timeline. Record missing responses, capture gaps and one matching request ID before attributing a failure to the client.
 
 Revision 2026-09-15: preserve build identity and distinguish passive evidence from active recovery.

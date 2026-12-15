@@ -1,5 +1,39 @@
 # Source validation
 
+## JoesProxy 1.9.4 (31)
+
+The [release record](releases/1.9.4.md) identifies the signed image and its full
+SHA-256. The December 14 checksum recheck matched the December 12 image. The
+source release notes also matched the saved installer notes. These are file checks.
+They do not establish that the app was installed or that another Mac can capture traffic.
+
+| Evidence | Result for this image |
+| --- | --- |
+| Focused tests | 354 passed |
+| Serial Policy | 3,190 passed, zero failures, 17 skips |
+| Skips | Four playback checks, one external HLS validator, three benchmarks and nine opt-in model checks |
+| Distribution | Notarized and stapled. Image and mounted app passed Gatekeeper. App and CLI include Intel and Apple silicon. |
+| Mounted checks | Offline setup guide ran. Bundled skill, uninstall guide and reviewed Help references matched. |
+| Still open | Fresh install, upgrade from 1.9.1 (28), physical devices and accessibility review |
+
+### Acceptance record
+
+For each run record the image digest, Mac architecture, macOS version, starting
+version, pass/fail/blocked outcome and a sanitized failure reference.
+
+- [ ] On a fresh install, interrupt and resume guided setup. Verify HTTP only, then
+      check inspected HTTPS separately. Confirm an occupied port does not show success.
+- [ ] Upgrade from 1.9.1 (28) with backed-up recordings and settings. Check retained
+      recordings, certificate state and enrolled clients. Confirm the installed CLI
+      reaches the intended app. Re-export the whole diagnostic skill.
+- [ ] Follow the [investigation guide](INVESTIGATING.md) on controlled traffic.
+      Compare the filtered results with known requests and verify stale handles fail.
+- [ ] Check device routing and trust from the selected target. Record keyboard,
+      VoiceOver and large-text outcomes separately. Simulated video is insufficient.
+- [ ] Stop capture, verify routing restoration and record any remaining changes.
+
+## Historical 1.9.1 validation
+
 The 1.9.1 (25) private candidate passed its release Policy gate with 3,072 passes, 17 skips and zero failures. Gatekeeper accepted the final stapled image. Second-Mac acceptance is pending. See the [build 25 record](releases/1.9.1-build25.md) and [benchmark evidence](releases/benchmarks/1.9.1-edge-v7.md).
 
 ## Historical 1.9.0 validation

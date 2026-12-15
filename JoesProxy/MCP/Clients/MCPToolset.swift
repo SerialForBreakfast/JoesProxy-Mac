@@ -47,7 +47,7 @@ enum MCPToolset: String, Codable, Sendable, Equatable, CaseIterable {
         case .media:
             keywords = [
                 "media_", "hls_", "dash_", "drm_", "webvtt_", "subtitle_", "byte_range_",
-                "cmcd_", "scte", "vast_", "vmap_", "llm_stream_", "streaming_waterfall",
+                "cmcd_", "scte", "vast_", "vmap_", "llm_stream_", "llm_conversation_", "streaming_waterfall",
                 "visual_asset_"
             ]
         case .reproduction:
@@ -58,7 +58,7 @@ enum MCPToolset: String, Codable, Sendable, Equatable, CaseIterable {
                 "fault_isolation", "temporal_permutation", "race_condition",
                 "resilience_bisection", "resilience_matrix", "trajectory_diff", "contract_diff",
                 "contract_regression", "data_lineage", "analytics_attribution",
-                "provenance_watermark", "localization_mock", "llm_stream_"
+                "provenance_watermark", "localization_mock", "llm_stream_", "llm_conversation_"
             ]
         }
         return keywords.contains { toolName.contains($0) }
@@ -70,6 +70,7 @@ enum MCPToolset: String, Codable, Sendable, Equatable, CaseIterable {
         "documentation_list", "documentation_search", "documentation_read",
         "agent_toolset_status",
         "agent_toolset_select",
+        "tool_find",
         "capture_digest",
         "capture_status",
         "https_rules_get",

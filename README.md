@@ -4,7 +4,21 @@ JoesProxy is a free, open-source network debugging proxy for macOS, released und
 
 Explore the guides and documentation at [joesproxy.com](https://joesproxy.com/).
 
+[Get the latest installer](https://github.com/SerialForBreakfast/JoesProxy-Mac/releases/latest) · [1.9.4 release notes](docs/releases/1.9.4.md) · [First run](docs/GETTING-STARTED.md)
+
+JoesProxy 1.9.4 opens with guided setup. Check HTTP forwarding and HTTPS inspection separately, follow the checklist for another device or skip directly to the workspace. For automation, see the [agent skill](.agents/skills/joesproxy-mcp-diagnostics/SKILL.md), [MCP tools](JoesProxy/Resources/Documentation/doc-reference-tools.md) and [CLI commands](JoesProxy/Resources/Documentation/doc-reference-cli.md).
+
 ![JoesProxy workspace showing synthetic traffic](docs/assets/screenshots/workspace.png)
+
+## Start with a question
+
+| What do you need to learn? | First step |
+| --- | --- |
+| Is this Mac sending requests through the proxy? | [Verify a fresh request](docs/GETTING-STARTED.md#first-run-on-a-mac-with-the-installed-app). Check HTTPS inspection separately. |
+| Which requests returned 503? | [Filter the capture](docs/INVESTIGATING.md#find-a-failed-request) and compare nearby requests before opening bodies. |
+| Did a stream finish or stop updating? | [Check playlist evidence](docs/INVESTIGATING.md#check-a-stream) and the requests that followed. |
+| Can an agent investigate without exporting the whole recording? | [Use a scoped search and local calculations](docs/INVESTIGATING.md#ask-an-agent). |
+| What was tested in 1.9.4? | [Review installer evidence and remaining checks](docs/VALIDATION.md). |
 
 ## Feature tour
 
