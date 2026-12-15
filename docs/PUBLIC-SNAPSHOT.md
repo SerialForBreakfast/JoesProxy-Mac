@@ -1,6 +1,8 @@
 # Public source snapshot
 
-November 14, 2026. The current release branch contains the 1.9.1 build 25 private candidate. Public main and the downloadable 1.9.0 release have separate validation histories. See [candidate readiness](releases/Public-Readiness.md) for both.
+For 1.9.4 (31), see the [release notes](releases/1.9.4.md) and [validation record](VALIDATION.md).
+The November 14, 2026 [candidate readiness record](releases/Public-Readiness.md)
+covers the earlier 1.9.1 build 25 candidate and 1.9.0 publication history.
 
 ## Original source snapshot
 

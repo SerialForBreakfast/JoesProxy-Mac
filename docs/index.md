@@ -5,6 +5,8 @@ title: JoesProxy
 
 # Using JoesProxy
 
+[First run](GETTING-STARTED.md) · [Investigate a failed request](INVESTIGATING.md) · [1.9.4 notes](releases/1.9.4.md) · [Validation](VALIDATION.md)
+
 JoesProxy is released under the [MIT License](../LICENSE). Use these guides to build it on your Mac and inspect your first request.
 
 ## Capture your first request
@@ -32,4 +34,4 @@ Use the bundled executable’s path if it is not on your shell’s search path. 
 - [Tested configurations and validation limits](VALIDATION.md)
 - [Report a security issue](../SECURITY.md)
 
-For 1.9.1, start with the [agent efficiency guide](../.agents/skills/joesproxy-mcp-diagnostics/references/efficient-reads.md) for filtered counts, search, projections, comparisons and bounded evidence. See the [second-Mac candidate notes](releases/1.9.1-build25.md) for the measured workflow.
+See the [1.9.4 release notes](releases/1.9.4.md), [MCP tools](../JoesProxy/Resources/Documentation/doc-reference-tools.md) and [CLI commands](../JoesProxy/Resources/Documentation/doc-reference-cli.md). Start with the [agent efficiency guide](../.agents/skills/joesproxy-mcp-diagnostics/references/efficient-reads.md) for filtered counts, search, projections, comparisons and bounded evidence. See the [second-Mac candidate notes](releases/1.9.1-build25.md) for the historical 1.9.1 workflow.
