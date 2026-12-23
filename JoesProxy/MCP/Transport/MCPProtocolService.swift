@@ -4120,7 +4120,7 @@ final class MCPProtocolService {
                     id: "cli_startup",
                     state: host.cliAutomationStartEnabled ? "pass" : "action_required",
                     detail: host.cliAutomationStartEnabled ? "CLI-initiated MCP startup is enabled." : "CLI-initiated MCP startup is disabled.",
-                    recommendedAction: host.cliAutomationStartEnabled ? nil : "Enable Allow JoesProxy CLI to start MCP in MCP Management > Overview."
+                    recommendedAction: host.cliAutomationStartEnabled ? nil : "Enable Let the command tool turn on the AI connection in MCP Management > Overview."
                 ),
                 MCPRuntimeReadinessCheckDTO(
                     id: "runtime_policy",

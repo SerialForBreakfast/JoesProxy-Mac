@@ -761,7 +761,7 @@ enum MCPDiagnosticPrompt {
     status/cancellation, waits, capture notifications, cleanup status, explicit logical-session
     termination, `doctor` (non-mutating readiness diagnosis), and — as of workstream AK-5 — real
     mutation commands: `app launch`/`mcp start|stop`/`proxy start|stop` (runtime control, gated behind
-    a stored credential and an opt-in "Allow JoesProxy CLI to start MCP" toggle in MCP Management),
+    a stored credential and an opt-in "Let the command tool turn on the AI connection" toggle in MCP Management),
     `rewrite preview|prepare|apply|activate|disable` (live response rewriting), and a full
     `scenario draft|validate|arm|activate|observe|assert|report|stop|cleanup` lifecycle. These go
     through the same propose/approve/apply model and non-idempotent-retry-safe handling as any other
@@ -1721,7 +1721,7 @@ enum MCPDiagnosticPrompt {
     - `runtime_status` — compact readiness (proxy/MCP/grants/cleanup) for CLI/agent startup checks.
     - `proxy_start` / `proxy_stop` / `mcp_stop` — exact in-app approval; `mcp_stop` responds before
       shutdown. CLI: `joesproxyctl doctor`, `app launch`, `mcp start|stop`, `proxy start|stop`
-      (MCP start also needs the "Allow JoesProxy CLI to start MCP" toggle).
+      (MCP start also needs the "Let the command tool turn on the AI connection" toggle).
 
     ### CLI observation helpers
     These are CLI-first (same MCP backend where applicable):

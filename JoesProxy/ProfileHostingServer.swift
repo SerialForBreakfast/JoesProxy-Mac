@@ -269,6 +269,7 @@ actor ProfileHostingServer {
                 <p>Only Safari can install the profile. In this browser, the download is saved as a file and does nothing.</p>
                 \(button)
                 <p class="note">\(copy)</p>
+                <p class="note">Or, on your Mac, click <b>Send with AirDrop</b> in JoesProxy. AirDrop does not need Safari.</p>
               </div>
             </section>
             """

@@ -22,6 +22,7 @@ final class ProfileHostingLandingPageTests: XCTestCase {
             let html = ProfileHostingServer.landingPageHTML(userAgent: agent, host: "mac.local:8765")
             XCTAssertTrue(html.contains("href=\"x-safari-http://mac.local:8765/\">Open in Safari</a>"))
             XCTAssertTrue(html.contains("copy <b>http://mac.local:8765/</b> into Safari"))
+            XCTAssertTrue(html.contains("<b>Send with AirDrop</b>"))
         }
     }
 

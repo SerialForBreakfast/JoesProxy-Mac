@@ -139,7 +139,10 @@ final class CLIApplication {
                 "schemaVersion": CLIResultEnvelope.schemaVersion
             ])
         case ["auth", "login"]:
-            let credential = try CLITerminalCredentialReader.read(prompt: "JoesProxy CLI enrollment credential: ")
+            // `--from-app`: the JoesProxy app passes the sign-in through a pipe, so no Terminal is needed.
+            let credential = invocation.flags.contains("from-app")
+                ? try CLIPipedCredentialReader.read()
+                : try CLITerminalCredentialReader.read(prompt: "JoesProxy CLI enrollment credential: ")
             try credentialStore.save(credential, endpoint: invocation.endpointURL)
             try sessionStore.delete(endpoint: invocation.endpointURL)
             return success(commandName, ["state": "stored", "endpoint": invocation.endpointURL.absoluteString])
@@ -2821,7 +2824,7 @@ final class CLIApplication {
             }
         }
         throw CLIError.timedOut(
-            "JoesProxy MCP did not become ready before the timeout. Ensure 'Allow JoesProxy CLI to start MCP' is enabled. Last error: \(lastError?.message ?? "unavailable")."
+            "JoesProxy MCP did not become ready before the timeout. Ensure 'Let the command tool turn on the AI connection' is enabled. Last error: \(lastError?.message ?? "unavailable")."
         )
     }
 
@@ -3723,7 +3726,7 @@ final class CLIApplication {
       Unknown server analyses/provider usage remain unknown. Export failure preserves the original exit status.
 
     Usage:
-      joesproxyctl auth login|status|logout
+      joesproxyctl auth login [--from-app]|status|logout
       joesproxyctl doctor [--json]
       joesproxyctl setup guide --format markdown|json
       joesproxyctl integrations list [--json]

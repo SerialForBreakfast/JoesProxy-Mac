@@ -88,3 +88,20 @@ enum CLITerminalCredentialReader {
         return line.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
+/// Reads the sign-in that the JoesProxy app writes to standard input during the one-button setup.
+enum CLIPipedCredentialReader {
+    static func read() throws -> String {
+        guard isatty(STDIN_FILENO) == 0 else {
+            throw CLIError.invalidArguments("--from-app reads the sign-in from the JoesProxy app, not from Terminal. Use auth login without --from-app.")
+        }
+        guard let line = readLine(strippingNewline: true) else {
+            throw CLIError.invalidArguments("No sign-in was received from the JoesProxy app.")
+        }
+        let credential = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !credential.isEmpty else {
+            throw CLIError.invalidArguments("No sign-in was received from the JoesProxy app.")
+        }
+        return credential
+    }
+}

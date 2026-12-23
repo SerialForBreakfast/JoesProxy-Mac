@@ -151,7 +151,7 @@ enum MCPClientConfigSnippetBuilder {
                 kind: kind,
                 mechanism: .command(joesProxyCLICommand(endpointURL: endpointURL)),
                 restartNote: "Paste the one-time credential at the hidden prompt. The CLI stores it in Keychain and can be used immediately; no client restart is needed.",
-                caveat: "This enrolls only the bundled JoesProxy CLI. Enable 'Allow JoesProxy CLI to start MCP' in Overview, then run 'joesproxyctl doctor'. Proxy and shutdown controls remain approval-gated unless Runtime Control is added to this client policy."
+                caveat: "This enrolls only the bundled JoesProxy CLI. Enable 'Let the command tool turn on the AI connection' in Overview, then run 'joesproxyctl doctor'. Proxy and shutdown controls remain approval-gated unless Runtime Control is added to this client policy."
             )
         case .claudeCode:
             return MCPClientSetupInstructions(
