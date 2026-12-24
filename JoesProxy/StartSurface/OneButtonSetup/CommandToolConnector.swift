@@ -44,7 +44,12 @@ struct CommandToolConnector: Sendable {
             }
             do {
                 try process.run()
-                if let input { inputPipe.fileHandleForWriting.write(Data(input.utf8)) }
+                try? inputPipe.fileHandleForReading.close()
+                if let input {
+                    // A child that exits early closes the pipe. That must fail the write, not end the app.
+                    _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+                    try? inputPipe.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+                }
                 try? inputPipe.fileHandleForWriting.close()
             } catch {
                 continuation.resume(throwing: error)

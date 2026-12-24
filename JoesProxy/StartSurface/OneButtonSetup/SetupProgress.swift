@@ -5,7 +5,7 @@ import Foundation
 struct SetupProgress: Hashable, Codable, Sendable {
     /// A point on the progress bar where the setup stops for the person or runs a test.
     struct Marker: Hashable, Sendable {
-        enum Kind: Hashable, Sendable { case stop(SetupStep.Stop), check }
+        enum Kind: Hashable, Sendable { case stop(SetupPlanStep.Stop), check }
         let stepID: String
         /// From 0 to 1: where the step starts on the bar.
         let position: Double
@@ -19,7 +19,7 @@ struct SetupProgress: Hashable, Codable, Sendable {
     init(plan: SetupPlan) { self.plan = plan }
 
     /// The first step that has no outcome, or a step that failed.
-    var currentStep: SetupStep? {
+    var currentStep: SetupPlanStep? {
         plan.steps.first { step in
             guard let outcome = outcomes[step.id] else { return true }
             return !outcome.letsSetupContinue
@@ -36,7 +36,7 @@ struct SetupProgress: Hashable, Codable, Sendable {
     }
 
     /// The next step where the setup will stop for the person, from the current step forward.
-    var nextStop: SetupStep? {
+    var nextStop: SetupPlanStep? {
         guard let current = currentStep, let start = plan.steps.firstIndex(of: current) else { return nil }
         return plan.steps[start...].first(where: \.needsPerson)
     }
@@ -77,7 +77,7 @@ struct SetupProgress: Hashable, Codable, Sendable {
 /// window or works on a device), so it must not block a thread. The app's implementation is
 /// `@MainActor` because it calls main-actor services; this protocol does not require that.
 protocol SetupStepPerforming: Sendable {
-    func perform(_ step: SetupStep) async -> SetupStepOutcome
+    func perform(_ step: SetupPlanStep) async -> SetupStepOutcome
 }
 
 /// Runs the plan from the current step to the end, or to the first failure.
@@ -95,6 +95,9 @@ enum SetupSequence {
         while let step = progress.currentStep, !Task.isCancelled {
             if case .failed = progress.outcome(for: step.id) { break }
             let outcome = await performer.perform(step)
+            // Leaving the screen cancels the run. The answer to a stop that was open then is not
+            // the person's, so the step stays open for the next run.
+            if Task.isCancelled { break }
             progress.record(outcome, for: step.id)
             onChange(progress)
             if !outcome.letsSetupContinue { break }

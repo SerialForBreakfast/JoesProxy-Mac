@@ -4,7 +4,7 @@ import XCTest
 final class OneButtonSetupTests: XCTestCase {
     private struct ScriptedPerformer: SetupStepPerforming {
         let outcomes: [String: SetupStepOutcome]
-        func perform(_ step: SetupStep) async -> SetupStepOutcome { outcomes[step.id] ?? .done }
+        func perform(_ step: SetupPlanStep) async -> SetupStepOutcome { outcomes[step.id] ?? .done }
     }
 
     private func plan(_ goals: [SetupGoal]) -> SetupPlan {
@@ -41,7 +41,7 @@ final class OneButtonSetupTests: XCTestCase {
     func testRepeatedStepsFromTwoContributorsAppearOnce() {
         struct Extra: SetupStepContributor {
             var goals: [SetupGoal] { [] }
-            func steps(for chosen: Set<String>) -> [SetupStep] { [SetupCopy.Steps.startAssistantConnection] }
+            func steps(for chosen: Set<String>) -> [SetupPlanStep] { [SetupCopy.Steps.startAssistantConnection] }
         }
         let steps = SetupPlan(chosenGoalIDs: [SetupGoal.letAssistantHelp.id],
                               contributors: [CoreSetupSteps(), Extra()]).steps
@@ -75,6 +75,20 @@ final class OneButtonSetupTests: XCTestCase {
         let finished = await SetupSequence.run(progress, performer: ScriptedPerformer(outcomes: [:]))
         XCTAssertTrue(finished.isFinished)
         XCTAssertEqual(finished.fractionComplete, 1)
+    }
+
+    func testLeavingTheScreenDuringAStopKeepsTheStepOpen() async {
+        struct CancelsAtTrust: SetupStepPerforming {
+            func perform(_ step: SetupPlanStep) async -> SetupStepOutcome {
+                guard step.id == "trust-certificate-mac" else { return .done }
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .skipped(reason: "You chose to do this step later.")
+            }
+        }
+        let start = SetupProgress(plan: plan([.seeMacTraffic, .seeSecureTraffic]))
+        let progress = await Task { await SetupSequence.run(start, performer: CancelsAtTrust()) }.value
+        XCTAssertNil(progress.outcome(for: "trust-certificate-mac"))
+        XCTAssertEqual(progress.currentStep?.id, "trust-certificate-mac")
     }
 
     func testSkippedStepLetsTheSetupContinue() async {
@@ -123,7 +137,7 @@ final class OneButtonSetupTests: XCTestCase {
 
     func testEverySetupLineUsesPlainWords() {
         var lines: [String] = [SetupCopy.screenIntro, SetupCopy.changeLater, SetupCopy.finishedDetail,
-                               SetupCopy.legendMacOS, SetupCopy.legendConsent, SetupCopy.legendDevice, SetupCopy.legendCheck,
+                               SetupCopy.legendMacOS, SetupCopy.legendConsent, SetupCopy.legendDevice, SetupCopy.legendCheck, SetupCopy.savedRunLine,
                                SetupCopy.Assistant.intro, SetupCopy.Assistant.alwaysAsks, SetupCopy.Assistant.never,
                                SetupCopy.DeviceProfile.airDropNote, SetupCopy.DeviceProfile.qrCaption,
                                SetupCopy.DeviceProfile.linkNote, SetupCopy.DeviceProfile.filesNote]

@@ -13,10 +13,10 @@ import Combine
 final class OneButtonSetupModel: ObservableObject {
     enum Phase: Equatable {
         case choosing
-        case running(SetupStep)
-        case waitingForPerson(SetupStep)
-        case consent(SetupStep, SetupConsent)
-        case failed(SetupStep, message: String, nextAction: String)
+        case running(SetupPlanStep)
+        case waitingForPerson(SetupPlanStep)
+        case consent(SetupPlanStep, SetupConsent)
+        case failed(SetupPlanStep, message: String, nextAction: String)
         case finished
     }
 
@@ -33,6 +33,14 @@ final class OneButtonSetupModel: ObservableObject {
     private var personAnswer: CheckedContinuation<Bool, Never>?
     private var consentAnswer: CheckedContinuation<SetupConsent?, Never>?
     static let progressKey = "oneButtonSetup.progress.v1"
+    static let assistantClientKey = "oneButtonSetup.assistantClient.v1"
+
+    /// The client that the person approved in this setup, so Try Again and a relaunch continue with it.
+    /// An ID only; the sign-in is never saved here.
+    var assistantClientID: String? {
+        get { defaults.string(forKey: Self.assistantClientKey) }
+        set { defaults.set(newValue, forKey: Self.assistantClientKey) }
+    }
 
     init(contributors: [any SetupStepContributor], defaults: UserDefaults = .standard) {
         self.contributors = contributors
@@ -46,7 +54,7 @@ final class OneButtonSetupModel: ObservableObject {
         }
     }
 
-    var plannedSteps: [SetupStep] {
+    var plannedSteps: [SetupPlanStep] {
         progress?.plan.steps ?? SetupPlan(chosenGoalIDs: chosenGoalIDs, contributors: contributors).steps
     }
 
@@ -71,20 +79,20 @@ final class OneButtonSetupModel: ObservableObject {
     }
 
     /// Called by the performer before a step that needs the person. Returns false for "Do Later".
-    func waitForPerson(at step: SetupStep) async -> Bool {
+    func waitForPerson(at step: SetupPlanStep) async -> Bool {
         phase = .waitingForPerson(step)
         return await withCheckedContinuation { personAnswer = $0 }
     }
 
     /// Called by the performer at a consent step. Returns nil when the person chooses Not Now.
-    func askConsent(_ consent: SetupConsent, text: SetupConsentText, at step: SetupStep) async -> SetupConsent? {
+    func askConsent(_ consent: SetupConsent, text: SetupConsentText, at step: SetupPlanStep) async -> SetupConsent? {
         consentDraft = consent
         consentText = text
         phase = .consent(step, consent)
         return await withCheckedContinuation { consentAnswer = $0 }
     }
 
-    func markRunning(_ step: SetupStep) { phase = .running(step) }
+    func markRunning(_ step: SetupPlanStep) { phase = .running(step) }
 
     func answerPerson(proceed: Bool) {
         personAnswer?.resume(returning: proceed)
@@ -100,6 +108,7 @@ final class OneButtonSetupModel: ObservableObject {
     func startOver() {
         guard runTask == nil else { return }
         defaults.removeObject(forKey: Self.progressKey)
+        assistantClientID = nil
         progress = nil
         phase = .choosing
     }
@@ -114,6 +123,7 @@ final class OneButtonSetupModel: ObservableObject {
         save(result)
         if result.isFinished {
             defaults.removeObject(forKey: Self.progressKey)
+            assistantClientID = nil
             phase = .finished
         } else if let step = result.currentStep,
                   case let .failed(message, nextAction) = result.outcome(for: step.id) {

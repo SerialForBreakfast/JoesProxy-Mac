@@ -27,6 +27,7 @@ struct OneButtonSetupView: View {
             case .finished: finished
             }
         }
+        .onDisappear { model.cancel() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("oneButtonSetupView")
     }
@@ -60,6 +61,11 @@ struct OneButtonSetupView: View {
                     .buttonStyle(.link)
                     .accessibilityIdentifier("setupStepByStepButton")
             }
+            if model.progress != nil {
+                Text(SetupCopy.savedRunLine).font(.callout).foregroundStyle(.secondary)
+                Button(SetupCopy.startOverButton) { model.startOver() }
+                    .accessibilityIdentifier("setupStartOverButton")
+            }
             Text(SetupCopy.changeLater).font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -78,7 +84,7 @@ struct OneButtonSetupView: View {
         }
     }
 
-    private func progressSection(current: SetupStep) -> some View {
+    private func progressSection(current: SetupPlanStep) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let progress = model.progress {
                 SetupProgressBar(progress: progress)
@@ -103,7 +109,7 @@ struct OneButtonSetupView: View {
         }
     }
 
-    private func stopCard(_ step: SetupStep) -> some View {
+    private func stopCard(_ step: SetupPlanStep) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 Label(step.stopNotice ?? step.detail, systemImage: Self.symbol(for: step.stop))
@@ -166,6 +172,8 @@ struct OneButtonSetupView: View {
                     Button(SetupCopy.tryAgainButton) { model.setUp(performer: makePerformer(model)) }
                         .buttonStyle(.borderedProminent)
                     Button(SetupCopy.stepByStepButton, action: onStepByStep).buttonStyle(.link)
+                    Button(SetupCopy.startOverButton) { model.startOver() }
+                        .accessibilityIdentifier("setupFailureStartOverButton")
                 }
             }
         }
@@ -179,7 +187,7 @@ struct OneButtonSetupView: View {
         }
     }
 
-    static func symbol(for stop: SetupStep.Stop) -> String {
+    static func symbol(for stop: SetupPlanStep.Stop) -> String {
         switch stop {
         case .none: return "circle"
         case .macOSPrompt: return "lock.shield"

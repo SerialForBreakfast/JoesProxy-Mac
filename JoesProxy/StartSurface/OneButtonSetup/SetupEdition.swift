@@ -8,5 +8,5 @@ enum SetupEdition {
         [CoreSetupSteps(startsWhenAppOpens: false, addsAssistantApp: false)]
     }
 
-    static var extraSteps: [String: AppSetupStepPerformer.StepHandler] { [:] }
+    static var extraSteps: [String: SetupExtension.Handler] { [:] }
 }

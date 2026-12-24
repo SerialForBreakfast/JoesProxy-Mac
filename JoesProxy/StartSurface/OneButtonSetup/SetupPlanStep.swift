@@ -1,7 +1,7 @@
 import Foundation
 
 /// One step of the one-button setup. Text is plain words; `PlainWordsCheck` tests every step.
-struct SetupStep: Hashable, Codable, Sendable, Identifiable {
+struct SetupPlanStep: Hashable, Codable, Sendable, Identifiable {
     /// Where the setup stops for the person. The progress bar shows a marker for each stop.
     enum Stop: String, Codable, Sendable {
         /// The app does the step without asking.

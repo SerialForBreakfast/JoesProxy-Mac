@@ -4,15 +4,15 @@ import Foundation
 /// contributor without changing the core.
 protocol SetupStepContributor: Sendable {
     var goals: [SetupGoal] { get }
-    func steps(for chosenGoalIDs: Set<String>) -> [SetupStep]
+    func steps(for chosenGoalIDs: Set<String>) -> [SetupPlanStep]
 }
 
 /// The ordered steps for the goals the person chose. Steps with the same ID appear one time,
 /// in the position where they first appear.
 struct SetupPlan: Hashable, Codable, Sendable {
-    let steps: [SetupStep]
+    let steps: [SetupPlanStep]
 
-    init(steps: [SetupStep]) {
+    init(steps: [SetupPlanStep]) {
         var seen: Set<String> = []
         self.steps = steps.filter { seen.insert($0.id).inserted }
     }
@@ -21,7 +21,7 @@ struct SetupPlan: Hashable, Codable, Sendable {
         self.init(steps: contributors.flatMap { $0.steps(for: chosenGoalIDs) })
     }
 
-    var stops: [SetupStep] { steps.filter(\.needsPerson) }
+    var stops: [SetupPlanStep] { steps.filter(\.needsPerson) }
 }
 
 /// The steps that both editions share. An edition turns off a step that it cannot do yet.
@@ -31,8 +31,8 @@ struct CoreSetupSteps: SetupStepContributor {
 
     var goals: [SetupGoal] { [.seeMacTraffic, .seeSecureTraffic, .seeDeviceTraffic, .letAssistantHelp] }
 
-    func steps(for chosen: Set<String>) -> [SetupStep] {
-        var steps: [SetupStep] = []
+    func steps(for chosen: Set<String>) -> [SetupPlanStep] {
+        var steps: [SetupPlanStep] = []
         let wantsSecure = chosen.contains(SetupGoal.seeSecureTraffic.id)
         let wantsDevice = chosen.contains(SetupGoal.seeDeviceTraffic.id)
         let wantsMac = chosen.contains(SetupGoal.seeMacTraffic.id)
