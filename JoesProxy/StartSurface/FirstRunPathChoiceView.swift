@@ -6,7 +6,10 @@ struct FirstRunPathChoiceView: View {
     @Environment(\.appTextScale) private var appTextScale
     @ObservedObject var viewModel: ProxyViewModel
     let accessChecklist: SetupAccessChecklist
+    let mcpController: MCPServerController
     @EnvironmentObject private var presentationState: AppPresentationState
+    @State private var showsStepByStep = false
+    @StateObject private var setupModel = OneButtonSetupModel(contributors: SetupEdition.contributors)
 
     let onStartFirstCapture: () -> Void
     let onConnectAnAgent: () -> Void
@@ -14,18 +17,30 @@ struct FirstRunPathChoiceView: View {
 
     var body: some View {
         ScrollView {
-            setupContent.padding(24)
+            Group {
+                if showsStepByStep { setupContent } else { oneButtonSetup }
+            }
+            .padding(24)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
+                if showsStepByStep {
+                    Button("Back") { showsStepByStep = false }
+                        .accessibilityIdentifier("firstRunBackToSetUpButton")
+                }
                 Button("Open Inspector", action: onOpenInspector)
                     .accessibilityIdentifier("openInspectorButton")
                 Spacer()
-                Button("Connect an Agent", action: onConnectAnAgent)
-                    .accessibilityIdentifier("connectAnAgentButton")
-                Button("Start First Capture", action: onStartFirstCapture)
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("startFirstCaptureButton")
+                if showsStepByStep {
+                    Button("Connect an Agent", action: onConnectAnAgent)
+                        .accessibilityIdentifier("connectAnAgentButton")
+                    Button("Start First Capture", action: onStartFirstCapture)
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("startFirstCaptureButton")
+                } else {
+                    Button("Skip Setup", action: onStartFirstCapture)
+                        .accessibilityIdentifier("startFirstCaptureButton")
+                }
             }
             .padding()
             .background(.regularMaterial)
@@ -33,6 +48,19 @@ struct FirstRunPathChoiceView: View {
         .frame(minWidth: 560, idealWidth: 640, minHeight: 440, idealHeight: 640)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("firstRunPathChoiceView")
+    }
+
+    /// The default first screen: choose goals and press Set Up.
+    private var oneButtonSetup: some View {
+        OneButtonSetupView(
+            model: setupModel,
+            makePerformer: { model in
+                AppSetupStepPerformer(model: model, viewModel: viewModel, mcp: mcpController,
+                                      extraSteps: SetupEdition.extraSteps)
+            },
+            onStepByStep: { showsStepByStep = true },
+            onDone: onStartFirstCapture)
+        .accessibilityIdentifier("firstRunSetUpStep")
     }
 
     /// Keeps network preferences, optional enrollment and trust review available before capture.

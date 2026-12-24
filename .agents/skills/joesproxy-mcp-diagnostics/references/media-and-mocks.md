@@ -202,7 +202,7 @@ against the chosen target; historical validation does not establish this run's o
 - `runtime_status` — compact readiness (proxy/MCP/grants/cleanup) for CLI/agent startup checks.
 - `proxy_start` / `proxy_stop` / `mcp_stop` — exact in-app approval; `mcp_stop` responds before
   shutdown. CLI: `joesproxyctl doctor`, `app launch`, `mcp start|stop`, `proxy start|stop`
-  (MCP start also needs the "Allow JoesProxy CLI to start MCP" toggle).
+  (MCP start also needs the "Let the command tool turn on the AI connection" toggle).
 
 ### CLI observation helpers
 These are CLI-first (same MCP backend where applicable):

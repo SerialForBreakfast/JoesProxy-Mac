@@ -208,11 +208,11 @@ struct iOSSetupWalkthroughView: View {
                     Button {
                         shareTrustProfile()
                     } label: {
-                        Label("AirDrop to iPhone or iPad", systemImage: "airplayaudio")
+                        Label(SetupCopy.DeviceProfile.airDropButton, systemImage: "airplayaudio")
                     }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("iosAirDropProfile")
-                    SetupNote(text: "Works with any default browser. Accept the AirDrop on the device.")
+                    SetupNote(text: SetupCopy.DeviceProfile.airDropNote)
                     if let serverURL = viewModel.profileServerURL {
                         Button {
                             copy(serverURL.absoluteString, title: "Link Copied",
@@ -245,7 +245,7 @@ struct iOSSetupWalkthroughView: View {
             VStack(spacing: 4) {
                 QRCodeView(urlString: Self.profileQRCodeString(for: serverURL), size: 120)
                     .accessibilityIdentifier("iosProfileQRCode")
-                Text("Or scan with the Camera\nand open in Safari")
+                Text(SetupCopy.DeviceProfile.qrCaption)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -397,7 +397,7 @@ struct iOSSetupWalkthroughView: View {
                                "Most often the Server address was mistyped. Compare it digit by digit with step 4: each of the four numbers is separated by one dot. Also allow JoesProxy in the macOS firewall.")
             SetupExampleThumbnails(examples: Self.mistakeExamples, selection: $selectedExample)
             troubleshootingRow("The link only downloads a file",
-                               "Only Safari shows the install prompt. Open the link in Safari, or use AirDrop.")
+                               "Only Safari shows the install prompt for a link. Use AirDrop, or open the link in Safari. If the file is in the Files app, tap the file, then open Settings and tap Profile Downloaded.")
             troubleshootingRow("HTTPS pages fail after installing",
                                "Full trust is still off. Repeat step 3.")
             troubleshootingRow("Some apps never appear",
@@ -537,10 +537,7 @@ struct iOSSetupWalkthroughView: View {
             return
         }
 
-        if let airDropService = NSSharingService(named: .sendViaAirDrop) {
-            airDropService.perform(withItems: [shareURL])
-            return
-        }
+        if ProfileSending.sendWithAirDrop(shareURL) { return }
         if let sharingService = NSSharingService(named: .composeEmail) {
             sharingService.perform(withItems: [shareURL])
             return

@@ -114,7 +114,7 @@ struct CLIInvocation {
             "remote-query-policy", "remote-query", "source-client-address"
         ]
         let booleanFlags: Set<String> = [
-            "literal-stdin",
+            "literal-stdin", "from-app",
             "json", "ndjson", "quiet", "wait-for-approval", "include-result",
             "include-structure", "include-headers", "include-query", "include-body", "include-response-headers",
             "include-context", "enable-after", "drop-connection", "accept-confounder",

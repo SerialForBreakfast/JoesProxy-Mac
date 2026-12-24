@@ -449,6 +449,7 @@ struct JoesProxyApp: App {
                 FirstRunPathChoiceView(
                     viewModel: viewModel,
                     accessChecklist: SetupAccessChecklist(controller: mcpServerController, selfValidationCoordinator: coordinator.selfValidationCoordinator),
+                    mcpController: mcpServerController,
                     onStartFirstCapture: {
                         presentationState.chooseStartFirstCapture()
                         coordinator.sessionStartCoordinator.syncPersistedOnboardingState()

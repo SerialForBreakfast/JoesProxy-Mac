@@ -139,31 +139,31 @@ struct MCPManagementView: View {
             controller.refreshPendingApprovals()
         }
         .alert(
-            "Revoke client?",
+            "Disconnect this AI assistant?",
             isPresented: Binding(
                 get: { clientPendingRevoke != nil },
                 set: { if !$0 { clientPendingRevoke = nil } }
             ),
             presenting: clientPendingRevoke
         ) { client in
-            Button("Revoke", role: .destructive) {
+            Button("Disconnect", role: .destructive) {
                 revokeClient(client)
             }
             Button("Cancel", role: .cancel) {
                 clientPendingRevoke = nil
             }
         } message: { client in
-            Text("Revoking \(client.displayName) invalidates its bearer and active MCP sessions.")
+            Text("\(client.displayName) can no longer use JoesProxy. To use JoesProxy again, connect \(client.displayName) again.")
         }
         .alert(
-            "Rotate credential?",
+            "Refresh the sign-in?",
             isPresented: Binding(
                 get: { clientPendingRotate != nil },
                 set: { if !$0 { clientPendingRotate = nil } }
             ),
             presenting: clientPendingRotate
         ) { client in
-            Button("Rotate", role: client.credentialState == .revoked ? .destructive : nil) {
+            Button("Refresh", role: client.credentialState == .revoked ? .destructive : nil) {
                 rotateClient(client)
             }
             Button("Cancel", role: .cancel) {
@@ -171,9 +171,9 @@ struct MCPManagementView: View {
             }
         } message: { client in
             if client.credentialState == .revoked {
-                Text("\(client.displayName) is revoked. Rotating issues a new bearer and reactivates it.")
+                Text("\(client.displayName) is disconnected. Refresh gives \(client.displayName) a new sign-in and connects it again.")
             } else {
-                Text("Rotating \(client.displayName) invalidates its current bearer and active MCP sessions immediately.")
+                Text("The old sign-in stops working now. You must give \(client.displayName) the new sign-in.")
             }
         }
         .onChange(of: selectedSection) { _, newSection in
@@ -216,7 +216,7 @@ struct MCPManagementView: View {
                 }
                 .accessibilityIdentifier("mcpStartStopButton")
             }
-            Toggle("Allow JoesProxy CLI to start MCP", isOn: $controller.isCLIAutomationStartEnabled)
+            Toggle("Let the command tool turn on the AI connection", isOn: $controller.isCLIAutomationStartEnabled)
                 .accessibilityIdentifier("mcpCLIAutomationStartToggle")
             Text("Off by default. When enabled, a local process can launch JoesProxy and request that its loopback MCP server start. It cannot enroll clients or change policy.")
                 .foregroundStyle(.secondary)
@@ -374,7 +374,7 @@ struct MCPManagementView: View {
                 .appFont(.caption, scale: textScale)
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
-                Button("Revoke All Clients") {
+                Button("Disconnect All AI Assistants") {
                     showRevokeAllConfirm = true
                 }
                 .accessibilityIdentifier("mcpRevokeAllClientsButton")
@@ -393,13 +393,13 @@ struct MCPManagementView: View {
             }
         }
         .accessibilityIdentifier("mcpAdvancedRecoverySection")
-        .alert("Revoke all clients?", isPresented: $showRevokeAllConfirm) {
-            Button("Revoke All", role: .destructive) {
+        .alert("Disconnect all AI assistants?", isPresented: $showRevokeAllConfirm) {
+            Button("Disconnect All", role: .destructive) {
                 Task { await runRevokeAllClients() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Revokes credentials for \(controller.enrolledClients.count) enrolled client(s).")
+            Text("\(controller.enrolledClients.count) connected AI assistants and tools can no longer use JoesProxy.")
         }
         .alert("Reset MCP configuration?", isPresented: $showResetConfigConfirm) {
             Button("Reset", role: .destructive) {
@@ -407,7 +407,7 @@ struct MCPManagementView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Revokes all credentials and clears all capability grants. Does not delete proxy effects or audit history.")
+            Text("All AI assistants and tools lose their sign-in and their permissions. JoesProxy keeps its recordings and the history of AI actions.")
         }
         .alert("Delete all MCP-created objects?", isPresented: $showDeleteAllConfirm) {
             Button("Delete All", role: .destructive) {
@@ -794,11 +794,11 @@ struct MCPManagementView: View {
                 .toggleStyle(.checkbox)
                 .accessibilityIdentifier("mcpClientSelect-\(client.id)")
                 Spacer()
-                Button("Rotate") {
+                Button("Refresh Sign-In") {
                     clientPendingRotate = client
                 }
                 .accessibilityIdentifier("mcpRotateClientButton")
-                Button("Revoke") {
+                Button("Disconnect") {
                     clientPendingRevoke = client
                 }
                 .accessibilityIdentifier("mcpRevokeClientButton")
@@ -1747,7 +1747,7 @@ struct MCPManagementView: View {
                 enrollmentClientLabel = ""
                 enrollmentClientID = nil
             }
-            statusMessage = "Revoked \(client.displayName)."
+            statusMessage = "Disconnected \(client.displayName)."
         } catch {
             statusMessage = error.localizedDescription
         }
